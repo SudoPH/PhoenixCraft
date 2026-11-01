@@ -1,56 +1,109 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/SudoPH/Icons/main/hammer.png" alt="PhoenixCraft" width="110" />
+
 # PhoenixCraft
 
-> **Categorized crafting GUI for PhoenixFish — fishing rod & bait crafting system.**
->
-> ⚠️ **This plugin is in EARLY STAGE.** The core crafting pipeline works, but several features are incomplete and the project is pre-release. Please open an issue if you spot a bug.
+**Categorized crafting GUI for PhoenixFish.**
 
----
+Craft custom fishing rods and bait through a clean menu, with a crafting level that unlocks better recipes.
 
-## 📋 What is it?
+<br>
 
-PhoenixCraft is a standalone **crafting GUI module** for the PhoenixFish fishing plugin. Players craft custom fishing rods and baits through a categorized menu, gated by a crafting-level progression system.
+[![Latest release](https://img.shields.io/github/v/release/SudoPH/PhoenixCraft?style=for-the-badge&color=38BDF8&label=Latest&include_prereleases)](https://github.com/SudoPH/PhoenixCraft/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/SudoPH/PhoenixCraft/total?style=for-the-badge&color=22C55E&label=Downloads)](https://github.com/SudoPH/PhoenixCraft/releases)
+[![License](https://img.shields.io/badge/License-GPLv3-F97316?style=for-the-badge)](LICENSE)
 
-- **Rods**: 8-tier progression (Hardwood → Iron → Gold → Diamond → Netherite → Ocean → Legendary → Cosmic)
-- **Baits**: 13 baits ranging from Common to Legendary (worm, bread_crust, minnow_bait, seaweed_wrap, glowing_bait, bug_paste, enchanted_dough, bloodied_flesh, spider_silk, ocean_essence, golden_roe, void_leech, lunar_moth)
-- **Crafting Level / XP system**: every craft awards XP, levels unlock higher-tier recipes
-- **Strict separation of concerns**: PhoenixCraft only renders the GUI and forwards clicks — all data and game logic live in PhoenixFish
+![Paper](https://img.shields.io/badge/Paper-1.21%2B-0EA5E9?style=flat-square)
+![Java](https://img.shields.io/badge/Java-21%2B-ED8B00?style=flat-square)
+![Requires](https://img.shields.io/badge/Requires-PhoenixFish%201.3.2%2B-38BDF8?style=flat-square)
+![Status](https://img.shields.io/badge/Status-Early%20Stage-EAB308?style=flat-square)
 
----
+<br>
+
+[**Download**](https://github.com/SudoPH/PhoenixCraft/releases/latest) ·
+[**Installation**](#-installation) ·
+[**Usage**](#-usage) ·
+[**Report a bug**](https://github.com/SudoPH/PhoenixCraft/issues)
+
+</div>
+
+<br>
+
+> [!WARNING]
+> **PhoenixCraft is in an early stage.** The core crafting pipeline works, but several features are still missing. Test it before using it on a production server, and please [open an issue](https://github.com/SudoPH/PhoenixCraft/issues) if you find a bug.
+
+<br>
+
+## ✨ What is it?
+
+PhoenixCraft is a standalone **crafting GUI module** for the [PhoenixFish](https://github.com/SudoPH/PhoenixFish) fishing plugin. Players craft custom fishing rods and baits through a categorized menu, gated by a crafting-level progression system.
+
+| | |
+|:--|:--|
+| 🎣 **Rods** | 8-tier progression, from Hardwood to Cosmic |
+| 🪱 **Baits** | 13 baits, from Common to Legendary |
+| 📈 **Crafting level & XP** | Every craft awards XP, and levels unlock higher-tier recipes |
+| 🧩 **Clean separation** | PhoenixCraft only renders the GUI and forwards clicks. All data and game logic live in PhoenixFish |
+
+<details>
+<summary><b>See all rod tiers and baits</b></summary>
+
+<br>
+
+**Rod tiers**
+
+| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|:--:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
+| Hardwood | Iron | Gold | Diamond | Netherite | Ocean | Legendary | Cosmic |
+
+**Baits**
+
+`worm` · `bread_crust` · `minnow_bait` · `seaweed_wrap` · `glowing_bait` · `bug_paste` · `enchanted_dough` · `bloodied_flesh` · `spider_silk` · `ocean_essence` · `golden_roe` · `void_leech` · `lunar_moth`
+
+</details>
+
+<br>
 
 ## 📦 Installation
 
-> 🚧 **Installation is currently unavailable.**
->
-> PhoenixCraft `0.0.2` has not been published yet. The first release will depend on **PhoenixFish 1.3.2**, which is also not yet published. Once both versions are out, the installation steps below will apply.
+### Requirements
 
-### Requirements (once released)
+| Requirement | Version |
+|:--|:--|
+| Server software | **Paper 1.21+** |
+| Java | **21** |
+| [PhoenixFish](https://github.com/SudoPH/PhoenixFish/releases/latest) | **1.3.2 or newer** (hard dependency, `depend: [PhoenixFish]` in `plugin.yml`) |
 
-- **Paper 1.21+** (Java 21)
-- **PhoenixFish 1.3.2+** — hard dependency (`depend: [PhoenixFish]` in `plugin.yml`)
+### Steps
 
-### Planned steps
+1. Download **PhoenixFish** from its [releases page](https://github.com/SudoPH/PhoenixFish/releases/latest) and drop it into `plugins/`.
+2. Download **PhoenixCraft** from the [latest release](https://github.com/SudoPH/PhoenixCraft/releases/latest) and drop it into `plugins/` too.
+3. Start the server.
+4. Check the console. You should see output like this:
 
-1. Drop `PhoenixFish-1.3.2.jar` into `plugins/`
-2. Drop `PhoenixCraft-0.0.2.jar` into `plugins/`
-3. Start the server
-4. Expected console output:
+   ```text
+   [PhoenixFish] PhoenixFish başarıyla etkinleştirildi!
+   [PhoenixCraft] PhoenixCraft v0.0.2 etkinleştirildi.
+   [PhoenixCraft] Connected to PhoenixFishAPI: com.phoenix.fish.api.PhoenixFishAPI
+   ```
 
-```
-[PhoenixFish] PhoenixFish başarıyla etkinleştirildi!
-[PhoenixCraft] PhoenixCraft v0.0.2 etkinleştirildi.
-[PhoenixCraft] Connected to PhoenixFishAPI: com.phoenix.fish.api.PhoenixFishAPI
-```
+5. Join the game and run `/pcraft`.
 
-5. Join the game and run `/pcraft`
+> [!NOTE]
+> If PhoenixFish is missing, PhoenixCraft disables itself cleanly instead of throwing errors. Make sure both jars are in `plugins/`.
 
----
+> [!TIP]
+> Reload PhoenixFish with `/pf reload`. PhoenixCraft closes any open crafting menus automatically, so players never see stale data.
+
+<br>
 
 ## 🎮 Usage
 
 ### Commands
 
 | Command | Description |
-|---|---|
+|:--|:--|
 | `/pcraft` | Opens the main menu (alias: `/pc`) |
 | `/pcraft rods` | Jumps straight to the rods category |
 | `/pcraft baits` | Jumps straight to the baits category |
@@ -59,45 +112,54 @@ PhoenixCraft is a standalone **crafting GUI module** for the PhoenixFish fishing
 ### Permissions
 
 | Permission | Default | Description |
-|---|---|---|
+|:--|:--:|:--|
 | `phoenixcraft.use` | everyone | Use the `/pcraft` command |
 | `phoenixcraft.admin` | op | Administrative subcommands |
 
-### GUI Flow
+### How crafting works
 
+1. Open the menu with `/pcraft` and pick **Rods** or **Baits**.
+2. Click a recipe to open its detail screen.
+3. Click the green **CRAFT** button. Red means something is missing.
+4. The required materials are taken from your inventory automatically, and the crafted item is added to it. If your inventory is full, the item drops on the ground.
+5. You earn crafting XP, and level-ups fire automatically.
+
+### Menu flow
+
+```mermaid
+flowchart TD
+    A["/pcraft"] --> B["Main menu (27 slots)"]
+    B --> C["🎣 Rods"]
+    B --> D["🪱 Baits"]
+    B --> E["ℹ️ Info: crafting level and XP"]
+    B --> X["❌ Close"]
+    C --> F["Category menu (54 slots, paginated)"]
+    D --> F
+    F --> G["Recipe detail (27 slots)"]
+    G --> H["✔ Craft"]
+    G --> I["« Back"]
 ```
-/pcraft
-  └── MAIN MENU (27 slots)
-       ├─ 🎣 RODS         → category menu
-       ├─ ℹ️ INFO          → shows crafting level + XP
-       ├─ 🪱 BAITS         → category menu
-       └─ ❌ CLOSE
-              ↓
-       CATEGORY MENU (54 slots, paginated)
-       ├─ Recipe icons (lore lists required materials)
-       ├─ « PREVIOUS PAGE
-       ├─ MAIN MENU
-       └─ NEXT PAGE »
-              ↓
-       RECIPE DETAIL (27 slots)
-       ├─ 📖 Required Materials (book)
-       ├─ 🎣 Result preview
-       ├─ ✔ CRAFT (green = ready / red = blocked)
-       └─ « BACK
-```
 
-### Crafting Flow
+<details>
+<summary><b>What each screen contains</b></summary>
 
-1. On the detail screen, click the green **CRAFT** button
-2. Required materials are consumed from your inventory automatically
-3. The crafted item is added to your inventory (overflow drops to the ground)
-4. Crafting XP is awarded; level-ups fire automatically
+<br>
 
----
+| Screen | Slots | Contents |
+|:--|:--:|:--|
+| **Main menu** | 27 | Rods, Info (shows crafting level and XP), Baits, Close |
+| **Category menu** | 54 | Recipe icons with the required materials in the lore, previous page, main menu, next page |
+| **Recipe detail** | 27 | Required materials (book), result preview, **Craft** button (green = ready, red = blocked), back |
+
+</details>
+
+<br>
 
 ## 🏗️ Architecture
 
-```
+PhoenixCraft **only renders the GUI and forwards interactions**. All game logic (recipe loading, material checks, crafting, XP and levels) stays in PhoenixFish.
+
+```text
 ┌─────────────────────────────────┐    ┌──────────────────────────────────┐
 │      PhoenixFish (required)     │    │      PhoenixCraft (this plugin)  │
 │  ─────────────────────────────  │    │  ──────────────────────────────  │
@@ -113,88 +175,65 @@ PhoenixCraft is a standalone **crafting GUI module** for the PhoenixFish fishing
             └──────────────────────────────────────┘
 ```
 
-**Design principle**: PhoenixCraft **only renders the GUI and forwards interactions**. All game logic (recipe loading, material checks, crafting, XP/level) stays in PhoenixFish. This means:
+This gives you:
 
-- ✅ Single source of truth
-- ✅ Database / cache in one place
-- ✅ Single reload command (`/pf reload`)
-- ✅ Other plugins can reuse the same API
+- ✅ A single source of truth
+- ✅ Database and cache in one place
+- ✅ A single reload command (`/pf reload`)
+- ✅ An API that other plugins can reuse
 
----
+<br>
 
-## 📁 Project Structure
+### Fixed in 0.0.2
 
-```
-PhoenixCraft/
-├── pom.xml
-└── src/main/
-    ├── java/com/phoenix/craft/
-    │   ├── PhoenixCraft.java          # Main class
-    │   ├── command/
-    │   │   ├── CraftCommand.java      # /pcraft executor
-    │   │   └── CraftTabCompleter.java # Tab completer
-    │   ├── gui/
-    │   │   ├── CraftingGUIHolder.java # InventoryHolder marker
-    │   │   └── CraftingGUIManager.java# Screen builder + craft logic
-    │   └── listener/
-    │       └── CraftingListener.java  # InventoryClick/Drag events
-    └── resources/
-        └── plugin.yml
-```
+| Problem | Fix |
+|:--|:--|
+| Materials were consumed in raw slot order | The main inventory (slots 9-35) is used first, then the hotbar (slots 0-8). Armor and off-hand are never touched. |
+| Very rapid clicks could race the GUI refresh | 150 ms per-player cooldown, and the GUI refreshes on the next tick. |
+| Crafting level-up was a chat message only | Title, subtitle and a milestone sound. Level 10 and above get a bonus chime. |
+| Open GUIs showed stale data after `/pf reload` | PhoenixCraft listens for `PhoenixFishReloadEvent` and closes all crafting GUIs. |
+| Disabling PhoenixFish at runtime left dangling GUIs | A `PluginDisableEvent` listener closes all GUIs. |
 
----
-
-## ⚠️ Early Stage Notice
-
-This plugin is **under active development** and should be thoroughly tested before any production use.
-
-### Known Missing Features
-
-- ❌ No shift-click bulk crafting (one craft per click) — planned for `0.2.0`
-- ❌ No "contents" hover tooltip on detail screen — planned for `0.2.0`
-- ❌ Minimal sound design (success/fail only) — planned for `0.1.0`
-- ❌ Localization incomplete (some GUI text is hardcoded Turkish) — planned for `0.1.0`
-- ❌ No config file (GUI appearance is hardcoded) — planned for `0.1.0`
-
-### Known Risks (Mitigated in `0.0.2`)
-
-- ~~Material consumption iterates `Inventory.getContents()` in slot order~~ **Fixed in `0.0.2`**: main inventory (slots 9-35) consumed first, hotbar (slots 0-8) as fallback, armor/offhand never touched.
-- ~~Very rapid clicks can race the GUI refresh~~ **Fixed in `0.0.2`**: 150ms per-player cooldown + deferred GUI refresh (next tick).
-- ~~Crafting level-up currently fires as a chat message only (no title)~~ **Fixed in `0.0.2`**: title + subtitle + milestone sound (level ≥ 10 gets bonus chime).
-- ~~Open GUIs during `/pf reload` show stale data~~ **Fixed in `0.0.2`**: `PhoenixFishReloadEvent` fires; PhoenixCraft closes all crafting GUIs.
-- ~~PhoenixFish disabled at runtime leaves dangling GUIs~~ **Fixed in `0.0.2`**: `PluginDisableEvent` listener closes all GUIs.
-
-### Untested Scenarios
+### Not tested yet
 
 - Concurrent crafts by multiple players
 - Open GUIs during a `/pf reload`
-- Server start without PhoenixFish present (expected: clean disable)
+- Server start without PhoenixFish present (expected: a clean disable)
 
----
+<br>
 
 ## 🔧 Development
 
-### Build from source
+<details>
+<summary><b>Build from source</b></summary>
+
+<br>
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/SudoPH/PhoenixCraft.git
 cd PhoenixCraft
 mvn clean package
 # → target/PhoenixCraft-0.0.2.jar
 ```
 
-> The build requires the PhoenixFish artifact (`com.Phoenix.Fish:PhoenixFish:1.3.2`) in your local Maven repository. Install it first with:
-> ```bash
-> mvn install:install-file \
->   -Dfile=PhoenixFish-1.3.2.jar \
->   -DgroupId=com.Phoenix.Fish \
->   -DartifactId=PhoenixFish \
->   -Dversion=1.3.2 \
->   -Dpackaging=jar \
->   -DgeneratePom=true
-> ```
+The build requires the PhoenixFish artifact (`com.Phoenix.Fish:PhoenixFish:1.3.2`) in your local Maven repository. Install it first with:
 
-### Maven dependency (for downstream plugins)
+```bash
+mvn install:install-file \
+  -Dfile=PhoenixFish-1.3.2.jar \
+  -DgroupId=com.Phoenix.Fish \
+  -DartifactId=PhoenixFish \
+  -Dversion=1.3.2 \
+  -Dpackaging=jar \
+  -DgeneratePom=true
+```
+
+</details>
+
+<details>
+<summary><b>Use PhoenixCraft as a dependency</b></summary>
+
+<br>
 
 ```xml
 <dependency>
@@ -205,28 +244,60 @@ mvn clean package
 </dependency>
 ```
 
----
+This only resolves if the artifact is available in a Maven repository your build can reach, for example your local one after running `mvn install`.
 
-## 📝 License
+</details>
 
-This project is distributed under the [MIT License](LICENSE).
+<details>
+<summary><b>Project structure</b></summary>
 
----
+<br>
+
+```text
+PhoenixCraft/
+├── pom.xml
+└── src/main/
+    ├── java/com/phoenix/craft/
+    │   ├── PhoenixCraft.java           # Main class
+    │   ├── command/
+    │   │   ├── CraftCommand.java       # /pcraft executor
+    │   │   └── CraftTabCompleter.java  # Tab completer
+    │   ├── gui/
+    │   │   ├── CraftingGUIHolder.java  # InventoryHolder marker
+    │   │   └── CraftingGUIManager.java # Screen builder + craft logic
+    │   └── listener/
+    │       └── CraftingListener.java   # InventoryClick/Drag events
+    └── resources/
+        └── plugin.yml
+```
+
+</details>
+
+<br>
 
 ## 🤝 Contributing
 
-- Open an issue for bug reports or feature requests
-- Pull requests welcome — for major changes, please open an issue first
+- Open an [issue](https://github.com/SudoPH/PhoenixCraft/issues) for bug reports or feature requests.
+- Pull requests are welcome. For major changes, please open an issue first.
 
----
+<br>
+
+## 📄 License
+
+PhoenixCraft is distributed under the **GNU General Public License v3.0**. See the [`LICENSE`](LICENSE) file for the complete text.
+
+<br>
 
 ## 📚 Related Projects
 
-- **PhoenixFish** — the parent fishing plugin (required dependency)
+- 🎣 [**PhoenixFish**](https://github.com/SudoPH/PhoenixFish): the parent fishing plugin (required dependency)
 
----
+<br>
 
-**Author**: Sudo  
-**Version**: 0.0.2  
-**Status**: 🚧 Early Stage / Pre-release
-**Requires**: PhoenixFish 1.3.2+
+<div align="center">
+
+**Developed with passion. Built for Minecraft.**
+
+Made by [SudoPH](https://github.com/SudoPH) · [Releases](https://github.com/SudoPH/PhoenixCraft/releases) · [Issues](https://github.com/SudoPH/PhoenixCraft/issues)
+
+</div>
