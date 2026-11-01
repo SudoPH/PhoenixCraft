@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/SudoPH/Icons/main/hammer.png" alt="PhoenixCraft" width="110" />
-
 # PhoenixCraft
 
 **Categorized crafting GUI for PhoenixFish.**
