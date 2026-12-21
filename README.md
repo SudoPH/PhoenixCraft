@@ -10,7 +10,7 @@ Craft custom fishing rods and bait through a clean menu, with a crafting level t
 
 [![Latest release](https://img.shields.io/github/v/release/SudoPH/PhoenixCraft?style=for-the-badge&color=38BDF8&label=Latest&include_prereleases)](https://github.com/SudoPH/PhoenixCraft/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/SudoPH/PhoenixCraft/total?style=for-the-badge&color=22C55E&label=Downloads)](https://github.com/SudoPH/PhoenixCraft/releases)
-[![License](https://img.shields.io/badge/License-GPLv3-F97316?style=for-the-badge)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg?style=for-the-badge)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 ![Paper](https://img.shields.io/badge/Paper-1.21%2B-0EA5E9?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21%2B-ED8B00?style=flat-square)
@@ -282,7 +282,9 @@ PhoenixCraft/
 
 ## 📄 License
 
-PhoenixCraft is distributed under the **GNU General Public License v3.0**. See the [`LICENSE`](LICENSE) file for the complete text.
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
+PhoenixCraft is source-available and free to use under the **MIT + NO CLAUDE License (MITNC-1.0)**. See the [`LICENSE`](LICENSE) file for the complete license text.
 
 <br>
 
