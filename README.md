@@ -30,7 +30,7 @@ Craft custom fishing rods and baits through a clean, fully configurable menu wit
 <br>
 
 > [!NOTE]
-> **PhoenixCraft v1.2.0 is the first fully tested stable release.** Every feature flag is wired end-to-end, reload manager lifecycle is live, and English, Turkish and Simplified Chinese localizations are at full key parity. Tested with **PhoenixFish 1.7.0** on Paper 26.1.2 and Paper 26.3.
+> **PhoenixCraft v1.2.0 is the first fully tested stable release.** Every feature flag is wired end-to-end, reload manager lifecycle is live, and English, Turkish and Simplified Chinese localizations are at full key parity. Tested with **PhoenixFish 1.7.1** on Paper 26.1.2 and Paper 26.3.
 
 <br>
 
@@ -64,7 +64,7 @@ PhoenixCraft is a standalone **crafting GUI module** for the [PhoenixFish](https
 |:--|:--|
 | Server software | **Paper 1.21+** (tested on Paper 26.1.2 and 26.3) |
 | Java | **21** |
-| [PhoenixFish](https://github.com/SudoPH/PhoenixFish/releases/latest) | **1.3.4 or newer** (hard dependency, `depend: [PhoenixFish]`; tested with 1.7.0) |
+| [PhoenixFish](https://github.com/SudoPH/PhoenixFish/releases/latest) | **1.3.4 or newer** (hard dependency, `depend: [PhoenixFish]`; tested with 1.7.1) |
 
 ### Steps
 
@@ -306,6 +306,38 @@ PhoenixCraft/
 ```
 
 </details>
+
+<br>
+
+## 🗺️ Roadmap
+
+Plans are indicative and may change based on feedback and testing.
+
+**1.2.1 — Maintenance & integration**
+- [ ] PlaceholderAPI support: crafting level/XP, total crafts, critical successes, discovered recipes, favorites, queue length and active rental/black market timers
+- [ ] Public `PhoenixCraftAPI` and events: `CraftStartEvent` (cancellable), `CraftCompleteEvent`, `CraftFailEvent`, `RecipeDiscoverEvent`, `QueueCraftEvent`, `RentalCompleteEvent`, `BlackMarketPurchaseEvent`
+- [ ] Automated tests for recipe matching, material scaling, success/crit formulas, queue persistence and reload lifecycle
+- [ ] Hardening after the PhoenixFish `ItemFixer` fix: remove the temporary CMD `-1` GUI workaround
+- [ ] Keep README/version compatibility notes up to date (PhoenixFish 1.7.x, Paper 26.3)
+
+**1.3.0 — Player experience**
+- [ ] **Daily Crafting Orders / Artisan Board**: daily and weekly craft objectives with PhoenixFish XP, money and item rewards, a progress/claim GUI and a configurable order pool
+- [ ] **Crafting Specializations**: Rodsmith (rod crit/XP bonus), Baitmaster (bait yield/material efficiency) and Artisan (failure/fee reduction), with a selection GUI, switch cost, persistence and a feature flag
+- [ ] **Research / Recipe Tree GUI**: visual dependency tree for multi-step recipes, unlock conditions and discovery progress, with recipe tracking
+- [ ] **Queue improvements**: cancel individual entries, pause/resume, reorder, action-bar progress, completion notifications and auto-repeat while materials last
+- [ ] **Crafting Table QoL**: matching recipe preview inside the 3×3 grid, recipe picker, auto-fill/clear buttons and shift-click crafting
+- [ ] **Missing materials helper**: highlight missing ingredients on the detail screen with estimated PhoenixFish balance cost
+
+**1.4.0 — Larger systems**
+- [ ] **Crafting Seasons / Weekly Leaderboards**: weekly/monthly rankings by crafting XP, crafts and critical successes with season-end and participation rewards
+- [ ] **Player Commission Board**: players post recipe orders paid with PhoenixFish balance; other players fulfil them through the crafting workflow with escrow, commission and anti-abuse limits
+- [ ] **Scheduled crafting events**: 15-minute events such as "Artisan Frenzy" with bonus XP, increased crit chance, fee discounts or rare blueprint drops
+- [ ] **Optional GUI icon pack**: dedicated custom-model-data range and optional resource pack support for PhoenixCraft GUI buttons/tabs (vanilla fallback without the pack)
+
+**Future ideas**
+- Crafting guilds / shared research (shared bonuses and recipe pools)
+- Masterwork quality (cosmetic "Masterwork" prefix and bonus XP without changing balance)
+- Blueprint collection, achievement and recipe book expansions
 
 <br>
 
