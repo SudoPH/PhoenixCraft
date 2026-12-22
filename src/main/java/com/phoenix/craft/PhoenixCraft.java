@@ -1,17 +1,29 @@
 package com.phoenix.craft;
 
 import com.phoenix.craft.achievements.AchievementManager;
+import com.phoenix.craft.attributes.RecipeAttributesManager;
+import com.phoenix.craft.batch.BatchPreviewManager;
 import com.phoenix.craft.blackmarket.BlackMarketManager;
 import com.phoenix.craft.command.CraftCommand;
 import com.phoenix.craft.command.CraftTabCompleter;
+import com.phoenix.craft.config.FeatureFlags;
+import com.phoenix.craft.coop.CoopManager;
+import com.phoenix.craft.crafting.CraftingAnimationManager;
+import com.phoenix.craft.crafting.CraftingOutcomeManager;
+import com.phoenix.craft.crafting.TabsManager;
+import com.phoenix.craft.crafting.UnlockConditionChecker;
+import com.phoenix.craft.decay.RecipeDecayManager;
 import com.phoenix.craft.discovery.DiscoveryManager;
 import com.phoenix.craft.economy.EconomyManager;
 import com.phoenix.craft.favorites.FavoritesManager;
 import com.phoenix.craft.gui.CraftingGUIManager;
 import com.phoenix.craft.listener.CraftingListener;
+import com.phoenix.craft.queue.CraftingQueueManager;
 import com.phoenix.craft.recipes.RecipeManager;
 import com.phoenix.craft.rental.RentalManager;
 import com.phoenix.craft.stats.StatsManager;
+import com.phoenix.craft.steps.MultiStepManager;
+import com.phoenix.craft.table.CraftingTableManager;
 import com.phoenix.craft.util.MessageManager;
 import com.phoenix.fish.api.PhoenixFishAPI;
 import com.phoenix.fish.event.PhoenixFishReloadEvent;
@@ -21,6 +33,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.Plugin;
@@ -28,22 +41,22 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * PhoenixCraft — categorized crafting GUI for PhoenixFish.
  *
- * <p>Modular architecture (Faz 0.3.0):
+ * <p>Modular architecture:
  * <ul>
- *   <li>{@link StatsManager} — per-player crafting stats (toggleable via stats.enabled)</li>
- *   <li>{@link AchievementManager} — built-in + config-defined achievements
- *       (toggleable via achievements.enabled)</li>
+ *   <li>{@link StatsManager} — per-player crafting stats</li>
+ *   <li>{@link AchievementManager} — built-in + config-defined achievements</li>
  *   <li>{@link CraftingGUIManager} — GUI rendering + craft logic</li>
- *   <li>{@link MessageManager} — i18n (en/tr) loaded from messages_*.yml</li>
+ *   <li>{@link MessageManager} — i18n loaded from lang/&lt;lang&gt;/*.yml</li>
  * </ul>
  *
- * <p>All player-facing text is loaded from {@code messages_en.yml} /
- * {@code messages_tr.yml} based on {@code settings.language} in config.yml.
- * Every system can be independently enabled/disabled in config.yml.</p>
+ * <p>Every subsystem is gated by a {@code features.<name>.enabled} flag in
+ * config.yml. Toggling a flag at runtime and running {@code /pcraft reload}
+ * spins up or tears down the corresponding manager without a restart.</p>
  */
 public final class PhoenixCraft extends JavaPlugin implements Listener {
 
@@ -59,12 +72,33 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
     private RentalManager rentalManager;
     private FavoritesManager favoritesManager;
 
+    // Advanced crafting features (F1/F2/F4-F12/F14)
+    private RecipeAttributesManager attributesManager;
+    private CraftingOutcomeManager outcomeManager;
+    private UnlockConditionChecker unlockChecker;
+    private MultiStepManager multiStepManager;
+    private TabsManager tabsManager;
+    private CraftingTableManager tableManager;
+    private BatchPreviewManager batchPreviewManager;
+    private CraftingQueueManager queueManager;
+    private CoopManager coopManager;
+    private RecipeDecayManager decayManager;
+    private CraftingAnimationManager animationManager;
+
+    private CraftCommand command;
+
     @Override
     public void onEnable() {
         // 1. Save default config + language files
         saveDefaultConfig();
-        saveResource("messages_en.yml", false);
-        saveResource("messages_tr.yml", false);
+        // Only extract bundled language files if they don't exist yet —
+        // saveResource(..., false) logs a warning every startup otherwise.
+        if (!new java.io.File(getDataFolder(), "messages_en.yml").exists()) {
+            saveResource("messages_en.yml", false);
+        }
+        if (!new java.io.File(getDataFolder(), "messages_tr.yml").exists()) {
+            saveResource("messages_tr.yml", false);
+        }
 
         // 2. Load MessageManager (reads config.yml → settings.language)
         this.messageManager = new MessageManager(this);
@@ -92,98 +126,43 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             getLogger().warning(messageManager.getPlainMessage("console-xp-system-disabled-hint"));
         }
 
-        // 4. Init Stats + Achievement managers (Faz 0.3.0)
-        //    v1.2.0 — Conditionally instantiate based on FeatureFlags so a
-        //    disabled feature costs ZERO CPU/RAM (no manager object, no
-        //    listener, no scheduled task). The GUI manager accepts null
-        //    for any of these and skips rendering the corresponding button.
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "stats")) {
-            this.statsManager = new StatsManager(this);
-        } else {
-            getLogger().info("StatsManager disabled by features.stats.enabled=false — zero overhead.");
-        }
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "achievements")) {
-            this.achievementManager = new AchievementManager(this, statsManager, messageManager);
-        } else {
-            getLogger().info("AchievementManager disabled by features.achievements.enabled=false — zero overhead.");
-        }
+        // 4. Core managers (stats, achievements, economy, recipes, discovery,
+        //    black market, rentals, favorites) — only created when enabled.
+        syncCoreManagers(true);
 
-        // 5. Init Economy + Recipe managers (Faz 0.5.0)
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "economy")) {
-            this.economyManager = new EconomyManager(this, fishApi);
-        } else {
-            getLogger().info("EconomyManager disabled by features.economy.enabled=false — zero overhead.");
-        }
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "recipe-sharing")) {
-            this.recipeManager = new RecipeManager(this, fishApi, messageManager);
-        } else {
-            getLogger().info("RecipeManager disabled by features.recipe-sharing.enabled=false — zero overhead.");
-        }
-
-        // 6. Init Discovery + BlackMarket + Rental managers (Faz 0.6.0)
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "discovery")) {
-            this.discoveryManager = new DiscoveryManager(this, messageManager);
-        } else {
-            getLogger().info("DiscoveryManager disabled by features.discovery.enabled=false — zero overhead.");
-        }
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "blackmarket")) {
-            this.blackMarketManager = new BlackMarketManager(this, fishApi);
-        } else {
-            getLogger().info("BlackMarketManager disabled by features.blackmarket.enabled=false — zero overhead.");
-        }
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "recipe-rental")) {
-            this.rentalManager = new RentalManager(this, fishApi, messageManager);
-        } else {
-            getLogger().info("RentalManager disabled by features.recipe-rental.enabled=false — zero overhead.");
-        }
-
-        // 6b. Init Favorites manager (Faz 1.0.4) — recipe bookmarks persisted to favorites.yml
-        if (com.phoenix.craft.config.FeatureFlags.isEnabled(this, "favorites")) {
-            this.favoritesManager = new FavoritesManager(this);
-            this.favoritesManager.load();
-        } else {
-            getLogger().info("FavoritesManager disabled by features.favorites.enabled=false — zero overhead.");
-        }
-
-        // 7. Init GUI manager — accepts nullable managers and skips rendering
-        //    the corresponding buttons when a manager is null.
-        //    v1.2.0 — the GUI itself is gated by features.gui.main-menu.enabled;
-        //    if disabled, we still construct the manager (so /pcraft commands
-        //    can open it programmatically) but we DON'T register the listener
-        //    if the GUI is fully disabled.
+        // 5. GUI manager — accepts nullable managers and skips rendering the
+        //    corresponding buttons when a manager is null.
         this.guiManager = new CraftingGUIManager(this, fishApi, messageManager,
                 statsManager, achievementManager, economyManager, recipeManager,
                 discoveryManager, blackMarketManager, favoritesManager);
 
-        // Register the inventory-click listener only if at least one GUI
-        // affordance is enabled. If every features.gui.* flag is false,
-        // there's no point paying the event-dispatch cost.
-        if (com.phoenix.craft.config.FeatureFlags.isGuiEnabled(this, "main-menu")
-                || com.phoenix.craft.config.FeatureFlags.isGuiEnabled(this, "recipe-detail")
-                || com.phoenix.craft.config.FeatureFlags.isGuiEnabled(this, "favorites-gui")) {
-            Bukkit.getPluginManager().registerEvents(
-                    new CraftingListener(this, guiManager, fishApi, messageManager,
-                            recipeManager), this);
-        } else {
-            getLogger().info("CraftingListener not registered — all GUI affordances disabled.");
-        }
+        // 6. Advanced crafting features (F1/F2/F4-F12/F14)
+        syncAdvancedManagers(true);
+        rebindManagers();
 
-        // Self-register as Listener for PhoenixFishReloadEvent, PluginDisableEvent, PlayerQuitEvent
+        // 7. Register listeners (always — the listener exits immediately when
+        //    the clicked inventory isn't a PhoenixCraft GUI).
+        Bukkit.getPluginManager().registerEvents(
+                new CraftingListener(this, guiManager, fishApi, messageManager), this);
+        // Self-register for PhoenixFishReloadEvent, PluginDisableEvent,
+        // PlayerQuitEvent, PlayerJoinEvent
         Bukkit.getPluginManager().registerEvents(this, this);
 
         // 8. Register command
         PluginCommand cmd = getCommand("pcraft");
         if (cmd != null) {
-            CraftCommand executor = new CraftCommand(this, guiManager, messageManager,
+            this.command = new CraftCommand(this, guiManager, messageManager,
                     statsManager, achievementManager, economyManager, recipeManager,
-                    rentalManager, blackMarketManager);
-            cmd.setExecutor(executor);
+                    rentalManager, blackMarketManager, queueManager, coopManager);
+            cmd.setExecutor(command);
             cmd.setTabCompleter(new CraftTabCompleter());
+            command.refreshManagers();
         } else {
             getLogger().severe("plugin.yml'de 'pcraft' komutu tanımlı değil!");
         }
 
-        // 9. Schedule auto-save for stats (if enabled)
+        // 9. Schedule auto-save (always scheduled — each manager saves only
+        //    when dirty, so this also covers managers enabled via reload).
         scheduleAutoSave();
 
         // 10. Log success
@@ -194,9 +173,290 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         getLogger().info(messageManager.getPlainMessage("console-connected-api", ph));
     }
 
+    // =====================================================================
+    //  Manager lifecycle (shared by onEnable + /pcraft reload)
+    // =====================================================================
+
+    /**
+     * Create managers whose feature flag is enabled and shut down/remove
+     * managers whose flag was turned off. Dependencies are resolved in
+     * order (e.g. achievements re-bind to the current StatsManager).
+     */
+    private void syncCoreManagers(boolean initial) {
+        // stats
+        if (FeatureFlags.isEnabled(this, "stats")) {
+            if (statsManager == null) {
+                this.statsManager = new StatsManager(this);
+            }
+        } else if (statsManager != null) {
+            statsManager.shutdown();
+            this.statsManager = null;
+            getLogger().info("StatsManager disabled — shut down.");
+        } else if (initial) {
+            getLogger().info("StatsManager disabled by features.stats.enabled=false — zero overhead.");
+        }
+
+        // achievements (depends on stats)
+        if (FeatureFlags.isEnabled(this, "achievements")) {
+            if (achievementManager == null) {
+                this.achievementManager = new AchievementManager(this, statsManager, messageManager);
+            } else {
+                achievementManager.setStatsManager(statsManager);
+            }
+        } else if (achievementManager != null) {
+            achievementManager.shutdown();
+            this.achievementManager = null;
+            getLogger().info("AchievementManager disabled — shut down.");
+        } else if (initial) {
+            getLogger().info("AchievementManager disabled by features.achievements.enabled=false — zero overhead.");
+        }
+
+        // economy
+        if (FeatureFlags.isEnabled(this, "economy")) {
+            if (economyManager == null) {
+                this.economyManager = new EconomyManager(this, fishApi);
+            }
+        } else if (economyManager != null) {
+            this.economyManager = null;
+            getLogger().info("EconomyManager disabled by features.economy.enabled=false — zero overhead.");
+        } else if (initial) {
+            getLogger().info("EconomyManager disabled by features.economy.enabled=false — zero overhead.");
+        }
+
+        // recipe-sharing
+        if (FeatureFlags.isEnabled(this, "recipe-sharing")) {
+            if (recipeManager == null) {
+                this.recipeManager = new RecipeManager(this, fishApi, messageManager);
+            }
+        } else if (recipeManager != null) {
+            recipeManager.shutdown();
+            this.recipeManager = null;
+            getLogger().info("RecipeManager disabled — shut down.");
+        } else if (initial) {
+            getLogger().info("RecipeManager disabled by features.recipe-sharing.enabled=false — zero overhead.");
+        }
+
+        // discovery
+        if (FeatureFlags.isEnabled(this, "discovery")) {
+            if (discoveryManager == null) {
+                this.discoveryManager = new DiscoveryManager(this, messageManager);
+            }
+        } else if (discoveryManager != null) {
+            discoveryManager.shutdown();
+            this.discoveryManager = null;
+            getLogger().info("DiscoveryManager disabled — shut down.");
+        } else if (initial) {
+            getLogger().info("DiscoveryManager disabled by features.discovery.enabled=false — zero overhead.");
+        }
+
+        // black market
+        if (FeatureFlags.isEnabled(this, "blackmarket")) {
+            if (blackMarketManager == null) {
+                this.blackMarketManager = new BlackMarketManager(this, fishApi);
+            }
+        } else if (blackMarketManager != null) {
+            blackMarketManager.shutdown();
+            this.blackMarketManager = null;
+            getLogger().info("BlackMarketManager disabled — shut down.");
+        } else if (initial) {
+            getLogger().info("BlackMarketManager disabled by features.blackmarket.enabled=false — zero overhead.");
+        }
+
+        // recipe rental
+        if (FeatureFlags.isEnabled(this, "recipe-rental")) {
+            if (rentalManager == null) {
+                this.rentalManager = new RentalManager(this, fishApi, messageManager);
+            }
+        } else if (rentalManager != null) {
+            rentalManager.shutdown();
+            this.rentalManager = null;
+            getLogger().info("RentalManager disabled — shut down.");
+        } else if (initial) {
+            getLogger().info("RentalManager disabled by features.recipe-rental.enabled=false — zero overhead.");
+        }
+
+        // favorites
+        if (FeatureFlags.isEnabled(this, "favorites")) {
+            if (favoritesManager == null) {
+                this.favoritesManager = new FavoritesManager(this);
+                this.favoritesManager.load();
+            }
+        } else if (favoritesManager != null) {
+            favoritesManager.shutdown();
+            this.favoritesManager = null;
+            getLogger().info("FavoritesManager disabled — shut down.");
+        } else if (initial) {
+            getLogger().info("FavoritesManager disabled by features.favorites.enabled=false — zero overhead.");
+        }
+    }
+
+    /**
+     * Create/shut down advanced managers (F1/F2/F4-F12/F14) based on the
+     * current feature flags. Requires {@link #guiManager} to be constructed.
+     */
+    private void syncAdvancedManagers(boolean initial) {
+        boolean attrsNeeded = FeatureFlags.isEnabled(this, "success-failure-rate")
+                || FeatureFlags.isEnabled(this, "critical-success")
+                || FeatureFlags.isEnabled(this, "multi-step")
+                || FeatureFlags.isEnabled(this, "material-scaling")
+                || FeatureFlags.isEnabled(this, "conditional-unlock");
+        if (attrsNeeded) {
+            if (attributesManager == null) {
+                this.attributesManager = new RecipeAttributesManager(this);
+            } else {
+                attributesManager.reload();
+            }
+        } else {
+            // Attribute consumers cannot work without the attributes manager.
+            this.outcomeManager = null;
+            this.unlockChecker = null;
+            if (multiStepManager != null) {
+                multiStepManager.shutdown();
+                this.multiStepManager = null;
+            }
+            this.attributesManager = null;
+        }
+
+        // F4/F5 outcome rolls
+        if (attributesManager != null && (FeatureFlags.isEnabled(this, "success-failure-rate")
+                || FeatureFlags.isEnabled(this, "critical-success"))) {
+            if (outcomeManager == null) {
+                this.outcomeManager = new CraftingOutcomeManager(this, this::getFishApi, attributesManager);
+            }
+        } else if (outcomeManager != null) {
+            this.outcomeManager = null;
+        }
+
+        // F8 conditional unlock
+        if (attributesManager != null && FeatureFlags.isEnabled(this, "conditional-unlock")) {
+            if (unlockChecker == null) {
+                this.unlockChecker = new UnlockConditionChecker(this, this::getFishApi,
+                        attributesManager, statsManager, discoveryManager);
+                getLogger().info("UnlockConditionChecker enabled — conditional recipe unlocks active.");
+            }
+        } else if (unlockChecker != null) {
+            this.unlockChecker = null;
+        }
+
+        // F6 multi-step
+        if (attributesManager != null && FeatureFlags.isEnabled(this, "multi-step")) {
+            if (multiStepManager == null) {
+                this.multiStepManager = new MultiStepManager(this, this::getFishApi, attributesManager);
+            }
+        } else if (multiStepManager != null) {
+            multiStepManager.shutdown();
+            this.multiStepManager = null;
+        }
+
+        // F1 tabs
+        if (FeatureFlags.isEnabled(this, "tabs")) {
+            if (tabsManager == null) {
+                this.tabsManager = new TabsManager(this, this::getFishApi);
+            } else {
+                tabsManager.refresh();
+            }
+        } else if (tabsManager != null) {
+            this.tabsManager = null;
+        }
+
+        // F12 recipe decay (requires recipe-sharing)
+        if (FeatureFlags.isEnabled(this, "recipe-decay") && recipeManager != null) {
+            if (decayManager == null) {
+                this.decayManager = new RecipeDecayManager(this, recipeManager);
+            }
+        } else if (decayManager != null) {
+            decayManager.shutdown();
+            this.decayManager = null;
+        } else if (initial && FeatureFlags.isEnabled(this, "recipe-decay")) {
+            getLogger().warning("RecipeDecayManager skipped — requires features.recipe-sharing.enabled=true.");
+        }
+
+        // F14 crafting animation
+        if (FeatureFlags.isEnabled(this, "crafting-animation")) {
+            if (animationManager == null) {
+                this.animationManager = new CraftingAnimationManager(this);
+            }
+        } else if (animationManager != null) {
+            animationManager.cancelAll();
+            this.animationManager = null;
+        }
+
+        // F11 co-op crafting (keep the instance on disable so pending item
+        // refunds for offline players aren't lost)
+        if (FeatureFlags.isEnabled(this, "crafting-coop")) {
+            if (coopManager == null) {
+                this.coopManager = new CoopManager(this, this::getFishApi);
+                getLogger().info("CoopManager enabled — co-op crafting sessions available via /pcraft coop.");
+            }
+        } else if (coopManager != null) {
+            coopManager.clear();
+        }
+
+        // F2 crafting table (GUI-dependent)
+        if (FeatureFlags.isEnabled(this, "crafting-table")) {
+            if (tableManager == null && guiManager != null) {
+                this.tableManager = new CraftingTableManager(this, this::getFishApi, guiManager);
+            }
+        } else if (tableManager != null) {
+            if (guiManager != null) guiManager.closeTableGUIs();
+            this.tableManager = null;
+        }
+
+        // F9 batch preview (GUI-dependent)
+        if (FeatureFlags.isEnabled(this, "batch-preview") && guiManager != null) {
+            if (batchPreviewManager == null) {
+                this.batchPreviewManager = new BatchPreviewManager(this, this::getFishApi, guiManager);
+            }
+            batchPreviewManager.setAdvanced(attributesManager, outcomeManager);
+        } else if (batchPreviewManager != null) {
+            this.batchPreviewManager = null;
+        }
+
+        // F10 crafting queue (GUI-dependent)
+        if (FeatureFlags.isEnabled(this, "crafting-queue")) {
+            if (queueManager == null) {
+                this.queueManager = new CraftingQueueManager(this, this::getFishApi);
+                final CraftingGUIManager gui = guiManager;
+                this.queueManager.setExecutor((p, r) -> gui.executeQueuedCraft(p, r));
+            }
+        } else if (queueManager != null) {
+            queueManager.shutdown();
+            this.queueManager = null;
+        }
+    }
+
+    /** Push current manager references into the GUI + command handlers. */
+    private void rebindManagers() {
+        if (guiManager != null) {
+            guiManager.refreshCoreManagers(statsManager, achievementManager, economyManager,
+                    recipeManager, discoveryManager, blackMarketManager, favoritesManager);
+            guiManager.setAttributesManager(attributesManager);
+            guiManager.setOutcomeManager(outcomeManager);
+            guiManager.setUnlockChecker(unlockChecker);
+            guiManager.setMultiStepManager(multiStepManager);
+            guiManager.setTabsManager(tabsManager);
+            guiManager.setCoopManager(coopManager);
+            guiManager.setRentalManager(rentalManager);
+            guiManager.setDecayManager(decayManager);
+            guiManager.setAnimationManager(animationManager);
+            guiManager.setTableManager(tableManager);
+            guiManager.setBatchPreviewManager(batchPreviewManager);
+            guiManager.setQueueManager(queueManager);
+        }
+        if (command != null) {
+            command.refreshManagers();
+        }
+    }
+
     @Override
     public void onDisable() {
-        // Save stats + achievements + recipes on shutdown
+        // Close any open crafting GUIs first (the F2 table GUI returns its
+        // grid items via the InventoryCloseEvent listener).
+        if (guiManager != null) {
+            guiManager.closeAllGUIs();
+        }
+
+        // Save stats + achievements + recipes + every other persistent manager
         if (statsManager != null) {
             statsManager.shutdown();
         }
@@ -218,11 +478,22 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         if (favoritesManager != null) {
             favoritesManager.shutdown();
         }
-
-        // Close any open crafting GUIs before we go
-        if (guiManager != null) {
-            guiManager.closeAllGUIs();
+        if (multiStepManager != null) {
+            multiStepManager.shutdown();
         }
+        if (queueManager != null) {
+            queueManager.shutdown();
+        }
+        if (decayManager != null) {
+            decayManager.shutdown();
+        }
+        if (animationManager != null) {
+            animationManager.cancelAll();
+        }
+        if (coopManager != null) {
+            coopManager.clear();
+        }
+
         if (messageManager != null) {
             getLogger().info(messageManager.getPlainMessage("console-plugin-disabled"));
         } else {
@@ -231,18 +502,24 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
     }
 
     /**
-     * Schedule periodic auto-save of stats data, if enabled in config.
+     * Periodic auto-save of every dirty persistent manager. Runs regardless
+     * of which features were enabled at boot, so managers created later via
+     * reload are covered too.
      */
     private void scheduleAutoSave() {
-        if (statsManager == null || !statsManager.isEnabled()) return;
         long intervalSec = getConfig().getLong("stats.auto-save-interval-seconds", 60);
         if (intervalSec <= 0) return;
 
-        long intervalTicks = intervalSec * 20L;
+        long intervalTicks = Math.max(20L, intervalSec * 20L);
         Bukkit.getScheduler().runTaskTimer(this, () -> {
-            // Faz 0.9.0: save all dirty managers in one pass
             if (statsManager != null) {
                 statsManager.save();
+            }
+            if (decayManager != null) {
+                decayManager.save();
+            }
+            if (multiStepManager != null) {
+                multiStepManager.save();
             }
             if (achievementManager != null) {
                 achievementManager.saveUnlocks();
@@ -259,6 +536,9 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             if (favoritesManager != null) {
                 favoritesManager.save();
             }
+            if (queueManager != null) {
+                queueManager.save();
+            }
         }, intervalTicks, intervalTicks);
     }
 
@@ -271,10 +551,11 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         if (guiManager == null) return;
         getLogger().info("PhoenixFish reload detected (took " + event.getDurationMs()
                 + "ms) — closing all open crafting GUIs.");
-        // Faz 0.9.0: clear all pending search states (stale after reload)
         for (Player p : Bukkit.getOnlinePlayers()) {
             guiManager.getPlayerState().clearSearchInput(p.getUniqueId());
         }
+        if (attributesManager != null) attributesManager.reload();
+        if (tabsManager != null) tabsManager.refresh();
         guiManager.closeAllGUIs();
     }
 
@@ -290,12 +571,21 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
-    public void onPlayerQuit(PlayerQuitEvent event) {
-        if (guiManager != null) {
-            guiManager.clearCooldown(event.getPlayer().getUniqueId());
-            // Faz 0.4.0: clear filter/sort/search state
-            guiManager.getPlayerState().clear(event.getPlayer().getUniqueId());
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        if (coopManager != null) {
+            coopManager.refundPending(event.getPlayer());
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        if (guiManager != null) {
+            guiManager.clearCooldown(uuid);
+            guiManager.getPlayerState().clear(uuid);
+        }
+        if (animationManager != null) animationManager.cancelFor(uuid);
+        if (coopManager != null) coopManager.removePlayer(uuid);
     }
 
     // =====================================================================
@@ -346,37 +636,54 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         return favoritesManager;
     }
 
+    public RecipeAttributesManager getAttributesManager() { return attributesManager; }
+    public CraftingOutcomeManager getOutcomeManager() { return outcomeManager; }
+    public UnlockConditionChecker getUnlockChecker() { return unlockChecker; }
+    public MultiStepManager getMultiStepManager() { return multiStepManager; }
+    public TabsManager getTabsManager() { return tabsManager; }
+    public CraftingTableManager getTableManager() { return tableManager; }
+    public BatchPreviewManager getBatchPreviewManager() { return batchPreviewManager; }
+    public CraftingQueueManager getQueueManager() { return queueManager; }
+    public CoopManager getCoopManager() { return coopManager; }
+    public RecipeDecayManager getDecayManager() { return decayManager; }
+    public CraftingAnimationManager getAnimationManager() { return animationManager; }
+
     /**
      * Reload PhoenixCraft config + language files. Called by /pcraft reload.
      *
-     * <p><b>v1.0.1:</b> Now properly refreshes config.yml from disk via
-     * {@link org.bukkit.plugin.java.JavaPlugin#reloadConfig()} BEFORE
-     * reloading MessageManager. All manager isEnabled()/isRequireLearning()
-     * methods now read live from {@code plugin.getConfig()} on every call,
-     * so they automatically pick up the new values without needing their
-     * own explicit reload step.</p>
-     *
-     * <p>Note: The data files (stats.yml, achievements.yml, learned_recipes.yml,
-     * discovered_recipes.yml, rentals.yml, blackmarket.yml) are NOT reloaded
-     * — that would wipe in-memory state (in-progress rentals, scheduled black
-     * market refreshes, leaderboard cache). The achievements DEFINITIONS are
-     * also not reloaded (those are baked into the manager at construction).
-     * To pick up new achievement definitions, restart the server.</p>
+     * <p>Re-reads config.yml, reloads MessageManager, then synchronises the
+     * manager lifecycle with the feature flags: managers whose flag was
+     * turned on are created and loaded, managers whose flag was turned off
+     * are shut down (saving their data and cancelling tasks). GUI/command
+     * references are rebound and open crafting GUIs are closed so they
+     * re-render with the new config. Achievement definitions are only read
+     * at manager construction — if achievements were already enabled, turn
+     * the feature off and on (or restart) to reload definitions.</p>
      */
     public void reloadCraftConfig() {
-        // Step 1: re-read config.yml from disk into plugin.getConfig()
+        // Step 1: re-read config.yml from disk
         reloadConfig();
 
-        // Step 2: reload MessageManager (re-reads settings.language +
-        // messages_<lang>.yml). MessageManager.reload() also calls
-        // plugin.reloadConfig() — but we already did it above, so the
-        // second call is just a no-op.
+        // Step 2: reload MessageManager (settings.language + lang files)
         if (messageManager != null) {
             messageManager.reload();
         }
 
-        // Step 3: Log the new state of each subsystem so admins can confirm
-        // their config changes took effect.
+        // Step 3: apply feature-flag changes (create/teardown managers)
+        syncCoreManagers(false);
+        syncAdvancedManagers(false);
+        rebindManagers();
+
+        // Step 4: clear stale pending searches and close open GUIs so menus
+        // are rebuilt with fresh manager references / config values.
+        if (guiManager != null) {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                guiManager.getPlayerState().clearSearchInput(p.getUniqueId());
+            }
+            guiManager.closeAllGUIs();
+        }
+
+        // Step 5: log the resulting state so admins can verify the reload.
         if (economyManager != null) {
             getLogger().info("EconomyManager after reload: enabled="
                     + economyManager.isEnabled()
@@ -408,5 +715,6 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         if (favoritesManager != null) {
             getLogger().info("FavoritesManager after reload: enabled=" + favoritesManager.isEnabled());
         }
+        getLogger().info("PhoenixCraft reload complete — managers synced with feature flags.");
     }
 }

@@ -42,7 +42,8 @@ public class EconomyManager {
      * pick up changes immediately.
      */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("economy.enabled", false);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "economy")
+                && plugin.getConfig().getBoolean("economy.enabled", false);
     }
 
     /**
@@ -113,7 +114,14 @@ public class EconomyManager {
         if (!isEnabled()) return true;
         double fee = getFee(recipe);
         if (fee <= 0) return true;
-        return fishApi.withdrawPlayer(uuid, fee);
+        boolean ok = fishApi.withdrawPlayer(uuid, fee);
+        if (!ok) {
+            plugin.getLogger().warning("Failed to withdraw crafting fee "
+                    + String.format(java.util.Locale.US, "%.2f", fee)
+                    + " from " + uuid + " for recipe " + recipe.id()
+                    + " (balance=" + String.format(java.util.Locale.US, "%.2f", fishApi.getBalance(uuid)) + ").");
+        }
+        return ok;
     }
 
     /**
@@ -123,7 +131,28 @@ public class EconomyManager {
         if (!isEnabled()) return true;
         double totalFee = calculateBulkFee(recipe, count);
         if (totalFee <= 0) return true;
-        return fishApi.withdrawPlayer(uuid, totalFee);
+        boolean ok = fishApi.withdrawPlayer(uuid, totalFee);
+        if (!ok) {
+            plugin.getLogger().warning("Failed to withdraw bulk crafting fee "
+                    + String.format(java.util.Locale.US, "%.2f", totalFee)
+                    + " from " + uuid + " for recipe " + recipe.id() + " x" + count
+                    + " (balance=" + String.format(java.util.Locale.US, "%.2f", fishApi.getBalance(uuid)) + ").");
+        }
+        return ok;
+    }
+
+    /**
+     * Refund a previously charged fee (e.g. when the craft itself failed
+     * after the fee was withdrawn, or when fewer items were produced than
+     * the bulk fee was calculated for).
+     */
+    public void refund(UUID uuid, double amount) {
+        if (amount <= 0) return;
+        if (!fishApi.depositPlayer(uuid, amount)) {
+            plugin.getLogger().severe("Failed to refund crafting fee "
+                    + String.format(java.util.Locale.US, "%.2f", amount)
+                    + " to " + uuid + " — balance may be lower than expected.");
+        }
     }
 
     /**

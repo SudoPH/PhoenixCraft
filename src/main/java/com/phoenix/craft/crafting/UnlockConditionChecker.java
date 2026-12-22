@@ -6,6 +6,7 @@ import com.phoenix.craft.discovery.DiscoveryManager;
 import com.phoenix.craft.stats.StatsManager;
 import com.phoenix.fish.api.PhoenixFishAPI;
 
+import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -64,22 +65,26 @@ public class UnlockConditionChecker {
         if (condition == null || condition.isBlank()) return true;
         String[] parts = condition.split(":");
         if (parts.length == 0) return true;
-        String type = parts[0].toLowerCase();
+        String type = parts[0].toLowerCase(Locale.ROOT);
         try {
             switch (type) {
                 case "craft": {
                     if (parts.length < 3) return true;
-                    String reqRecipe = parts[1].toLowerCase();
+                    String reqRecipe = parts[1].toLowerCase(Locale.ROOT);
                     int needed = Integer.parseInt(parts[2]);
-                    int have = (statsManager != null)
-                            ? statsManager.getRecipeCount(uuid, reqRecipe) : 0;
+                    StatsManager stats = plugin.getStatsManager() != null
+                            ? plugin.getStatsManager() : statsManager;
+                    int have = (stats != null && stats.isEnabled())
+                            ? stats.getRecipeCount(uuid, reqRecipe) : 0;
                     return have >= needed;
                 }
                 case "discover": {
                     if (parts.length < 2) return true;
                     int needed = Integer.parseInt(parts[1]);
-                    int have = (discoveryManager != null)
-                            ? discoveryManager.getDiscoveredCount(uuid) : 0;
+                    DiscoveryManager disc = plugin.getDiscoveryManager() != null
+                            ? plugin.getDiscoveryManager() : discoveryManager;
+                    int have = (disc != null && disc.isEnabled())
+                            ? disc.getDiscoveredCount(uuid) : 0;
                     return have >= needed;
                 }
                 case "level": {

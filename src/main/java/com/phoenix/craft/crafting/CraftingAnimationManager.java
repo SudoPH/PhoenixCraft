@@ -50,10 +50,11 @@ public class CraftingAnimationManager {
             ArmorStand stand = loc.getWorld().spawn(loc, ArmorStand.class, s -> {
                 s.setVisible(false);
                 s.setGravity(false);
-                s.setMarker(true);
                 s.setSmall(true);
                 s.setSilent(true);
                 s.setCollidable(false);
+                s.setBasePlate(false);
+                s.setInvulnerable(true);
                 s.setHelmet(resultItem.clone());
             });
 

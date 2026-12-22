@@ -34,6 +34,13 @@ public class PlayerGUIState {
     private final Map<UUID, Long> pendingSearchPlayers = new ConcurrentHashMap<>();
 
     /**
+     * Category scope selected when chat-search input was started
+     * ({@code null} = all categories). Cleared together with the pending
+     * search state once the query is submitted or cancelled.
+     */
+    private final Map<UUID, String> pendingSearchCategory = new ConcurrentHashMap<>();
+
+    /**
      * Last search query typed by each player — remembered so the search
      * results menu can paginate without making the player retype the query
      * on every page turn. (v1.1.5)
@@ -90,6 +97,20 @@ public class PlayerGUIState {
         pendingSearchPlayers.put(uuid, System.currentTimeMillis() + timeoutMs);
     }
 
+    /** Remember the category scope for the pending chat search. */
+    public void setPendingSearchCategory(UUID uuid, String category) {
+        if (category == null || category.isEmpty() || "all".equalsIgnoreCase(category)) {
+            pendingSearchCategory.remove(uuid);
+        } else {
+            pendingSearchCategory.put(uuid, category);
+        }
+    }
+
+    /** @return category scope for the pending chat search, or null for all. */
+    public String getPendingSearchCategory(UUID uuid) {
+        return pendingSearchCategory.get(uuid);
+    }
+
     /**
      * Check if a player is currently waiting for chat search input.
      * Returns false if the timeout has expired (and removes the entry).
@@ -98,10 +119,26 @@ public class PlayerGUIState {
         Long deadline = pendingSearchPlayers.get(uuid);
         if (deadline == null) return false;
         if (System.currentTimeMillis() > deadline) {
-            pendingSearchPlayers.remove(uuid);
+            pendingSearchPlayers.remove(uuid, deadline);
+            pendingSearchCategory.remove(uuid);
             return false;
         }
         return true;
+    }
+
+    /**
+     * Clear the pending search state only if its own deadline has expired.
+     * A scheduled timeout task from an earlier search must not cancel a
+     * newer search the player started in the meantime.
+     */
+    public boolean clearSearchInputIfExpired(UUID uuid) {
+        Long deadline = pendingSearchPlayers.get(uuid);
+        if (deadline == null || System.currentTimeMillis() <= deadline) {
+            return false;
+        }
+        boolean removed = pendingSearchPlayers.remove(uuid, deadline);
+        pendingSearchCategory.remove(uuid);
+        return removed;
     }
 
     /**
@@ -110,6 +147,7 @@ public class PlayerGUIState {
      */
     public void clearSearchInput(UUID uuid) {
         pendingSearchPlayers.remove(uuid);
+        pendingSearchCategory.remove(uuid);
     }
 
     // =====================================================================
@@ -176,6 +214,7 @@ public class PlayerGUIState {
         filterModes.remove(uuid);
         sortModes.remove(uuid);
         pendingSearchPlayers.remove(uuid);
+        pendingSearchCategory.remove(uuid);
         lastSearchQuery.remove(uuid);
         lastSearchCategory.remove(uuid);
     }

@@ -11,6 +11,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.Locale;
 
 /**
  * Rotating shop where random recipe books appear for purchase.
@@ -50,7 +51,7 @@ public class BlackMarketManager {
     public BlackMarketManager(PhoenixCraft plugin, PhoenixFishAPI fishApi) {
         this.plugin = plugin;
         this.fishApi = fishApi;
-        this.enabledAtBoot = plugin.getConfig().getBoolean("blackmarket.enabled", false);
+        this.enabledAtBoot = com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "blackmarket");
 
         if (enabledAtBoot) {
             load();
@@ -70,7 +71,8 @@ public class BlackMarketManager {
      * the next /pcraft blackmarket command will be rejected by the GUI layer.
      */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("blackmarket.enabled", false);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "blackmarket")
+                && plugin.getConfig().getBoolean("blackmarket.enabled", false);
     }
 
     // =====================================================================
@@ -95,7 +97,7 @@ public class BlackMarketManager {
         ConfigurationSection stockSec = cfg.getConfigurationSection("stock");
         if (stockSec != null) {
             for (String recipeId : stockSec.getKeys(false)) {
-                stock.put(recipeId.toLowerCase(), stockSec.getDouble(recipeId, 0.0));
+                stock.put(recipeId.toLowerCase(Locale.ROOT), stockSec.getDouble(recipeId, 0.0));
             }
         }
 
@@ -118,8 +120,6 @@ public class BlackMarketManager {
     }
 
     public synchronized void save() {
-        if (!isEnabled()) return;
-
         File file = getFile();
         FileConfiguration cfg = new YamlConfiguration();
 
@@ -157,6 +157,7 @@ public class BlackMarketManager {
      * @param announce whether to broadcast a refresh announcement
      */
     public void refreshStock(boolean announce) {
+        if (!isEnabled()) return;
         stock.clear();
         purchasesThisCycle.clear();
         lastRefresh = System.currentTimeMillis();
@@ -188,7 +189,7 @@ public class BlackMarketManager {
             CraftRecipe recipe = shuffled.get(i);
             double price = minPrice + (maxPrice - minPrice) * random.nextDouble();
             price = Math.round(price * 100.0) / 100.0; // round to 2 decimals
-            stock.put(recipe.id().toLowerCase(), price);
+            stock.put(recipe.id().toLowerCase(Locale.ROOT), price);
         }
 
         save();
@@ -214,7 +215,7 @@ public class BlackMarketManager {
 
         // If pool is a string (ALL, ROD, BAIT)
         if (poolObj instanceof String) {
-            String poolStr = ((String) poolObj).toUpperCase();
+            String poolStr = ((String) poolObj).toUpperCase(Locale.ROOT);
             return switch (poolStr) {
                 case "ROD" -> allRecipes.stream()
                         .filter(r -> "rod".equalsIgnoreCase(r.category()))
@@ -226,11 +227,16 @@ public class BlackMarketManager {
             };
         }
 
-        // If pool is a list of recipe IDs
+        // If pool is a list of recipe IDs (case-insensitive match)
         if (poolObj instanceof List<?> poolList) {
+            java.util.Set<String> wanted = new java.util.HashSet<>();
+            for (Object o : poolList) {
+                if (o != null) wanted.add(String.valueOf(o).toLowerCase(Locale.ROOT));
+            }
             List<CraftRecipe> filtered = new ArrayList<>();
             for (CraftRecipe r : allRecipes) {
-                if (poolList.contains(r.id())) {
+                if (r != null && r.id() != null
+                        && wanted.contains(r.id().toLowerCase(Locale.ROOT))) {
                     filtered.add(r);
                 }
             }
@@ -249,11 +255,13 @@ public class BlackMarketManager {
     }
 
     public Double getPrice(String recipeId) {
-        return stock.get(recipeId.toLowerCase());
+        if (recipeId == null) return null;
+        return stock.get(recipeId.toLowerCase(Locale.ROOT));
     }
 
     public boolean isInStock(String recipeId) {
-        return stock.containsKey(recipeId.toLowerCase());
+        if (recipeId == null) return false;
+        return stock.containsKey(recipeId.toLowerCase(Locale.ROOT));
     }
 
     public int getPurchaseCount(UUID uuid) {

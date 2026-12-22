@@ -1,6 +1,7 @@
 package com.phoenix.craft.decay;
 
 import com.phoenix.craft.PhoenixCraft;
+import com.phoenix.craft.config.FeatureFlags;
 import com.phoenix.craft.recipes.RecipeManager;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
@@ -11,22 +12,22 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Recipe decay / skill drift (F12). If a player hasn't crafted a recipe in
- * N days (config: {@code recipe-decay.days-until-forgotten}, default 30),
- * they "forget" it — the learned state is removed from {@link RecipeManager}
- * and they must re-learn via a recipe book.
+ * N days (config: {@code features.recipe-decay.days-until-forgotten},
+ * default 30), they "forget" it — the learned state is removed from
+ * {@link RecipeManager} and they must re-learn it via a recipe book.
  *
- * <p>A daily task scans every player's last-craft timestamps (from
- * {@code StatsManager}) and removes any recipe whose last-craft is older
- * than the threshold.</p>
+ * <p>Storage: {@code plugins/PhoenixCraft/recipe_decay.yml} —
+ * {@code players.<uuid>.<recipeId> = lastCraftEpochMillis}.</p>
  *
  * @since 1.0.7 (feature #12)
  */
@@ -34,28 +35,32 @@ public class RecipeDecayManager {
 
     private final PhoenixCraft plugin;
     private final RecipeManager recipeManager;
-    private final Map<UUID, Long> lastCraftPerRecipe; // (player|recipe) → epoch millis
+    /** playerUuid → (recipeId → last craft epoch millis) */
+    private final Map<UUID, Map<String, Long>> lastCraft = new ConcurrentHashMap<>();
     private volatile BukkitTask decayTask;
     private volatile boolean dirty = false;
 
     public RecipeDecayManager(PhoenixCraft plugin, RecipeManager recipeManager) {
         this.plugin = plugin;
         this.recipeManager = recipeManager;
-        this.lastCraftPerRecipe = new ConcurrentHashMap<>();
         load();
         startDailyTask();
         plugin.getLogger().info("RecipeDecayManager enabled — threshold="
                 + getDecayDays() + " days.");
     }
 
-    private long getDecayDays() {
-        return plugin.getConfig().getLong("features.recipe-decay.days-until-forgotten", 30);
+    public boolean isEnabled() {
+        return FeatureFlags.isEnabled(plugin, "recipe-decay")
+                && plugin.getConfig().getBoolean("features.recipe-decay.enabled", false);
     }
 
-    private long getDecayMs() { return getDecayDays() * 86_400_000L; }
+    private long getDecayDays() {
+        return Math.max(1L, plugin.getConfig().getLong(
+                "features.recipe-decay.days-until-forgotten", 30));
+    }
 
-    public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("features.recipe-decay.enabled", false);
+    private long getDecayMs() {
+        return getDecayDays() * 86_400_000L;
     }
 
     // =====================================================================
@@ -63,21 +68,10 @@ public class RecipeDecayManager {
     // =====================================================================
 
     public void recordCraft(UUID uuid, String recipeId) {
-        if (!isEnabled()) return;
-        lastCraftPerRecipe.put(buildKey(uuid, recipeId), System.currentTimeMillis());
+        if (!isEnabled() || uuid == null || recipeId == null) return;
+        lastCraft.computeIfAbsent(uuid, k -> new ConcurrentHashMap<>())
+                .put(recipeId.toLowerCase(Locale.ROOT), System.currentTimeMillis());
         dirty = true;
-        saveAsync();
-    }
-
-    private UUID buildKey(UUID uuid, String recipeId) {
-        // Composite key trick: hash player UUID + recipe ID into a stable UUID.
-        return UUID.nameUUIDFromBytes((uuid.toString() + "|" + recipeId.toLowerCase()).getBytes());
-    }
-
-    private String decomposeKey(UUID compositeUuid) {
-        // We store the (player|recipe) → timestamp mapping as a string path
-        // in the YAML. No need to decompose; load() iterates the section.
-        return null;
     }
 
     // =====================================================================
@@ -86,67 +80,55 @@ public class RecipeDecayManager {
 
     private void startDailyTask() {
         if (!isEnabled()) return;
-        // Run every 24h (1728000 ticks), first run after 5 min (6000 ticks).
-        decayTask = Bukkit.getScheduler().runTaskTimer(plugin, this::runDecaySweep, 6000L, 1_728_000L);
+        // Every 24h (1_728_000 ticks), first sweep after 5 minutes.
+        decayTask = Bukkit.getScheduler().runTaskTimer(plugin, this::runDecaySweep,
+                6000L, 1_728_000L);
     }
 
     private void runDecaySweep() {
         if (!isEnabled() || recipeManager == null) return;
         long threshold = System.currentTimeMillis() - getDecayMs();
+        boolean changed = false;
 
-        // Group expired recipes by player for batch removal + notification.
-        Map<UUID, Set<String>> expired = new HashMap<>();
-        for (Map.Entry<UUID, Long> e : lastCraftPerRecipe.entrySet()) {
-            if (e.getValue() < threshold) {
-                // Decompose the composite key back to (player, recipeId).
-                // We stored it as a string in YAML; reconstruct here.
-                DecomposedKey dk = decomposeFromYaml(e.getKey());
-                if (dk != null) {
-                    expired.computeIfAbsent(dk.playerUuid, k -> new HashSet<>()).add(dk.recipeId);
+        for (Map.Entry<UUID, Map<String, Long>> playerEntry : lastCraft.entrySet()) {
+            UUID uuid = playerEntry.getKey();
+            Map<String, Long> recipes = playerEntry.getValue();
+            List<String> forgotten = new ArrayList<>();
+            Iterator<Map.Entry<String, Long>> it = recipes.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, Long> re = it.next();
+                if (re.getValue() == null || re.getValue() >= threshold) continue;
+                String recipeId = re.getKey();
+                if (recipeManager.forgetPlayerRecipe(uuid, recipeId)) {
+                    forgotten.add(recipeId);
+                }
+                it.remove();
+                changed = true;
+            }
+            if (!forgotten.isEmpty()) {
+                Player online = Bukkit.getPlayer(uuid);
+                if (online != null && online.isOnline()) {
+                    for (String recipeId : forgotten) {
+                        online.sendMessage(plugin.getMessageManager().getMessage(
+                                "recipe-decay-forgotten", true,
+                                Map.of("%recipe%", recipeId)));
+                    }
                 }
             }
         }
-
-        for (Map.Entry<UUID, Set<String>> e : expired.entrySet()) {
-            UUID uuid = e.getKey();
-            for (String recipeId : e.getValue()) {
-                // Remove from RecipeManager's learned set.
-                recipeManager.forgetPlayerRecipe(uuid, recipeId);
-                lastCraftPerRecipe.remove(buildKey(uuid, recipeId));
-            }
+        if (changed) {
             dirty = true;
-            Player online = Bukkit.getPlayer(uuid);
-            if (online != null && online.isOnline()) {
-                for (String recipeId : e.getValue()) {
-                    online.sendMessage(plugin.getMessageManager().getMessage(
-                            "recipe-decay-forgotten", true,
-                            Map.of("%recipe%", recipeId)));
-                }
-            }
+            saveAsync();
         }
-        if (dirty) saveAsync();
     }
-
-    private record DecomposedKey(UUID playerUuid, String recipeId) {}
-
-    private DecomposedKey decomposeFromYaml(UUID compositeUuid) {
-        // We don't actually store composite → (player,recipe) in memory; we
-        // only store it in the YAML. Iterate the YAML section on save() and
-        // reload on load() to recover both. For runDecaySweep, we use the
-        // in-memory map which is keyed by the composite UUID — to decompose
-        // we need the YAML. Simplest: store the (player, recipe) as the
-        // VALUE side instead. Let's reload from disk to be safe.
-        // Actually: simpler still — keep an aux map populated on load().
-        return auxDecompose.get(compositeUuid);
-    }
-
-    private final Map<UUID, DecomposedKey> auxDecompose = new ConcurrentHashMap<>();
 
     // =====================================================================
     //  Persistence
     // =====================================================================
 
-    private File getFile() { return new File(plugin.getDataFolder(), "recipe_decay.yml"); }
+    private File getFile() {
+        return new File(plugin.getDataFolder(), "recipe_decay.yml");
+    }
 
     private void load() {
         File file = getFile();
@@ -156,27 +138,29 @@ public class RecipeDecayManager {
         if (players == null) return;
         for (String uuidStr : players.getKeys(false)) {
             UUID playerUuid;
-            try { playerUuid = UUID.fromString(uuidStr); }
-            catch (IllegalArgumentException e) { continue; }
+            try {
+                playerUuid = UUID.fromString(uuidStr);
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
             ConfigurationSection recipes = players.getConfigurationSection(uuidStr);
             if (recipes == null) continue;
+            Map<String, Long> map = new ConcurrentHashMap<>();
             for (String recipeId : recipes.getKeys(false)) {
                 long ts = recipes.getLong(recipeId, 0L);
-                if (ts <= 0) continue;
-                UUID composite = buildKey(playerUuid, recipeId);
-                lastCraftPerRecipe.put(composite, ts);
-                auxDecompose.put(composite, new DecomposedKey(playerUuid, recipeId.toLowerCase()));
+                if (ts > 0) map.put(recipeId.toLowerCase(Locale.ROOT), ts);
             }
+            if (!map.isEmpty()) lastCraft.put(playerUuid, map);
         }
     }
 
     public synchronized void save() {
         if (!dirty) return;
         FileConfiguration cfg = new YamlConfiguration();
-        for (Map.Entry<UUID, DecomposedKey> e : auxDecompose.entrySet()) {
-            Long ts = lastCraftPerRecipe.get(e.getKey());
-            if (ts == null) continue;
-            cfg.set("players." + e.getValue().playerUuid + "." + e.getValue().recipeId, ts);
+        for (Map.Entry<UUID, Map<String, Long>> e : lastCraft.entrySet()) {
+            for (Map.Entry<String, Long> re : e.getValue().entrySet()) {
+                cfg.set("players." + e.getKey() + "." + re.getKey(), re.getValue());
+            }
         }
         try {
             cfg.save(getFile());
@@ -188,14 +172,13 @@ public class RecipeDecayManager {
 
     public void saveAsync() {
         if (!dirty) return;
-        final FileConfiguration snapshot;
+        final FileConfiguration snapshot = new YamlConfiguration();
         synchronized (this) {
             if (!dirty) return;
-            snapshot = new YamlConfiguration();
-            for (Map.Entry<UUID, DecomposedKey> e : auxDecompose.entrySet()) {
-                Long ts = lastCraftPerRecipe.get(e.getKey());
-                if (ts == null) continue;
-                snapshot.set("players." + e.getValue().playerUuid + "." + e.getValue().recipeId, ts);
+            for (Map.Entry<UUID, Map<String, Long>> e : lastCraft.entrySet()) {
+                for (Map.Entry<String, Long> re : e.getValue().entrySet()) {
+                    snapshot.set("players." + e.getKey() + "." + re.getKey(), re.getValue());
+                }
             }
             dirty = false;
         }
@@ -208,14 +191,10 @@ public class RecipeDecayManager {
     }
 
     public void shutdown() {
-        if (decayTask != null) decayTask.cancel();
-        save();
-    }
-
-    public void cancelTasks() {
         if (decayTask != null) {
             decayTask.cancel();
             decayTask = null;
         }
+        save();
     }
 }

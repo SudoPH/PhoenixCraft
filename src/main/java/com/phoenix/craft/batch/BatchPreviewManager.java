@@ -33,6 +33,14 @@ public class BatchPreviewManager {
     private final Supplier<PhoenixFishAPI> fishApiSupplier;
     private final NamespacedKey actionKey;
     private final NamespacedKey valueKey;
+    private volatile com.phoenix.craft.attributes.RecipeAttributesManager attributes;
+    private volatile com.phoenix.craft.crafting.CraftingOutcomeManager outcomeManager;
+
+    public void setAdvanced(com.phoenix.craft.attributes.RecipeAttributesManager attributes,
+                            com.phoenix.craft.crafting.CraftingOutcomeManager outcomeManager) {
+        this.attributes = attributes;
+        this.outcomeManager = outcomeManager;
+    }
 
     public BatchPreviewManager(PhoenixCraft plugin,
                                 Supplier<PhoenixFishAPI> fishApiSupplier,
@@ -60,7 +68,39 @@ public class BatchPreviewManager {
         }
 
         int playerLevel = api.getCraftingLevel(player.getUniqueId());
-        int maxCraftable = api.maxCraftable(player, recipe);
+        if (playerLevel < recipe.craftingLevelRequirement()) {
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%required%", String.valueOf(recipe.craftingLevelRequirement()));
+            ph.put("%current%", String.valueOf(playerLevel));
+            player.sendMessage(plugin.getMessageManager().getMessage("craft-fail-level", true, ph));
+            return;
+        }
+        double scale = 1.0;
+        if (attributes != null
+                && com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "material-scaling")) {
+            scale = attributes.getMaterialScale(recipe.id(), playerLevel);
+            if (Double.isNaN(scale) || scale <= 0.0) scale = 1.0;
+        }
+        int maxCraftable;
+        if (scale != 1.0) {
+            if (playerLevel < recipe.craftingLevelRequirement()) {
+                player.sendMessage(plugin.getMessageManager().getMessage("craft-fail-materials", true));
+                return;
+            }
+            maxCraftable = Integer.MAX_VALUE;
+            java.util.List<CraftRecipe.Ingredient> scaledIngs = recipe.ingredients();
+            if (scaledIngs == null) scaledIngs = java.util.List.of();
+            for (CraftRecipe.Ingredient ing : scaledIngs) {
+                if (ing == null || ing.item() == null) continue;
+                int per = com.phoenix.craft.crafting.CraftingOutcomeManager.scaledAmount(ing.amount(), scale);
+                if (per <= 0) continue;
+                int have = countInMainInventory(player, ing.item());
+                maxCraftable = Math.min(maxCraftable, have / per);
+            }
+            if (maxCraftable == Integer.MAX_VALUE) maxCraftable = 0;
+        } else {
+            maxCraftable = api.maxCraftable(player, recipe);
+        }
         int actualCount = Math.min(count, maxCraftable);
         if (actualCount <= 0) {
             player.sendMessage(plugin.getMessageManager().getMessage("craft-fail-materials", true));
@@ -101,11 +141,12 @@ public class BatchPreviewManager {
             if (ings == null) ings = java.util.List.of();
             for (CraftRecipe.Ingredient ing : ings) {
                 if (ing == null) continue;
-                int need = ing.amount() * actualCount;
+                int perCraft = com.phoenix.craft.crafting.CraftingOutcomeManager.scaledAmount(ing.amount(), scale);
+                int need = perCraft * actualCount;
                 ph.clear();
                 ItemStack ingItem = ing.item();
                 String itemName = ingItem == null ? "???"
-                        : ingItem.getType().name().replace("_", " ").toLowerCase();
+                        : ingItem.getType().name().replace("_", " ").toLowerCase(java.util.Locale.ROOT);
                 ph.put("%item%", itemName);
                 ph.put("%needed%", String.valueOf(need));
                 lore.add(plugin.getMessageManager().getMessage("batch-preview-material-line", ph));
@@ -166,5 +207,33 @@ public class BatchPreviewManager {
         inv.setItem(14, cancel);
 
         player.openInventory(inv);
+    }
+
+    private int countInMainInventory(Player player, ItemStack template) {
+        if (player == null || template == null) return 0;
+        int total = 0;
+        ItemStack[] contents = player.getInventory().getContents();
+        int len = Math.min(36, contents.length);
+        for (int i = 0; i < len; i++) {
+            ItemStack inv = contents[i];
+            if (inv == null || inv.getType().isAir()) continue;
+            if (inv.getType() != template.getType()) continue;
+            if (cmd(inv) != cmd(template)) continue;
+            total += inv.getAmount();
+        }
+        return total;
+    }
+
+    @SuppressWarnings("deprecation")
+    private int cmd(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return 0;
+        ItemMeta m = item.getItemMeta();
+        if (m == null || !m.hasCustomModelData()) return 0;
+        try {
+            Integer c = m.getCustomModelData();
+            return c != null ? c : 0;
+        } catch (Exception e) {
+            return 0;
+        }
     }
 }

@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -56,7 +57,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AchievementManager {
 
     private final PhoenixCraft plugin;
-    private final StatsManager statsManager;
+    private volatile StatsManager statsManager;
     private final MessageManager messages;
     /** Cached for the constructor's initial boot decision only — reload picks
      *  up the live value via {@link #isEnabled()}. */
@@ -71,7 +72,7 @@ public class AchievementManager {
         this.plugin = plugin;
         this.statsManager = statsManager;
         this.messages = messages;
-        this.enabledAtBoot = plugin.getConfig().getBoolean("achievements.enabled", true);
+        this.enabledAtBoot = com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "achievements");
 
         if (enabledAtBoot) {
             loadDefinitions();
@@ -84,9 +85,15 @@ public class AchievementManager {
         }
     }
 
+    /** Rebind the stats manager after a reload re-creates it. */
+    public void setStatsManager(StatsManager statsManager) {
+        this.statsManager = statsManager;
+    }
+
     /** Live config read — picks up /pcraft reload changes immediately. */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("achievements.enabled", true);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "achievements")
+                && plugin.getConfig().getBoolean("achievements.enabled", true);
     }
 
     public Map<String, Achievement> getAchievements() {
@@ -119,7 +126,7 @@ public class AchievementManager {
         }
         String customFileName = "custom-achievements.yml";
         if (lang != null && !lang.trim().isEmpty() && !lang.equalsIgnoreCase("en")) {
-            String candidate = "custom-achievements_" + lang.trim().toLowerCase() + ".yml";
+            String candidate = "custom-achievements_" + lang.trim().toLowerCase(Locale.ROOT) + ".yml";
             File candidateFile = new File(plugin.getDataFolder(), candidate);
             if (candidateFile.exists() || plugin.getResource(candidate) != null) {
                 customFileName = candidate;
@@ -161,7 +168,7 @@ public class AchievementManager {
             try {
                 String nameKey = sec.getString("name", "achievement-" + id + "-name");
                 String descKey = sec.getString("description", "achievement-" + id + "-desc");
-                String typeStr = sec.getString("type", "TOTAL_CRAFTS").toUpperCase();
+                String typeStr = sec.getString("type", "TOTAL_CRAFTS").toUpperCase(Locale.ROOT);
                 AchievementType type;
                 try {
                     type = AchievementType.valueOf(typeStr);
@@ -175,7 +182,7 @@ public class AchievementManager {
                 List<String> rewardCommands = sec.getStringList("reward-commands");
 
                 // Faz 0.7.0: tier + reward items
-                String tier = sec.getString("tier", "none").toLowerCase();
+                String tier = sec.getString("tier", "none").toLowerCase(Locale.ROOT);
                 List<RewardItem> rewardItems = loadRewardItems(sec);
 
                 Achievement ach = new Achievement(id, nameKey, descKey, type, target,
@@ -207,7 +214,7 @@ public class AchievementManager {
             ConfigurationSection itemSec = itemsSec.getConfigurationSection(key);
             if (itemSec == null) continue;
 
-            String matStr = itemSec.getString("material", "STONE").toUpperCase();
+            String matStr = itemSec.getString("material", "STONE").toUpperCase(Locale.ROOT);
             Material mat = Material.matchMaterial(matStr);
             if (mat == null) {
                 plugin.getLogger().warning("Achievement reward item has invalid material: " + matStr);
@@ -244,7 +251,7 @@ public class AchievementManager {
     }
 
     public synchronized void saveUnlocks() {
-        if (!isEnabled() || !dirty) return;
+        if (!dirty) return;
         File file = getUnlocksFile();
         FileConfiguration cfg = new YamlConfiguration();
         for (Map.Entry<UUID, Set<String>> entry : unlocked.entrySet()) {
@@ -299,7 +306,7 @@ public class AchievementManager {
      * this returns 47.
      */
     public int getCurrentProgress(UUID uuid, Achievement ach) {
-        if (!isEnabled() || statsManager == null) return -1;
+        if (!isEnabled() || statsManager == null || !statsManager.isEnabled()) return -1;
         StatsManager.PlayerStats stats = statsManager.getStats(uuid);
 
         switch (ach.type) {
@@ -314,7 +321,7 @@ public class AchievementManager {
                 // target format: "recipe_id:count"
                 String[] parts = ach.target.split(":");
                 if (parts.length == 2) {
-                    return stats.recipeCounts.getOrDefault(parts[0].toLowerCase(), 0);
+                    return stats.recipeCounts.getOrDefault(parts[0].toLowerCase(Locale.ROOT), 0);
                 }
                 return -1;
             }
@@ -322,13 +329,7 @@ public class AchievementManager {
                 // target format: "category:count"
                 String[] parts = ach.target.split(":");
                 if (parts.length == 2) {
-                    int total = 0;
-                    for (Map.Entry<String, Integer> e : stats.recipeCounts.entrySet()) {
-                        // We don't have category info in stats, so we can't
-                        // accurately compute this. Return total as approximation.
-                        total += e.getValue();
-                    }
-                    return total;
+                    return getCategoryCraftCount(stats, parts[0]);
                 }
                 return -1;
             }
@@ -385,7 +386,7 @@ public class AchievementManager {
     // =====================================================================
 
     public void checkAchievements(Player player, CraftRecipe recipe, int craftedCount) {
-        if (!isEnabled()) return;
+        if (!isEnabled() || statsManager == null || !statsManager.isEnabled()) return;
 
         UUID uuid = player.getUniqueId();
         StatsManager.PlayerStats stats = statsManager.getStats(uuid);
@@ -427,7 +428,7 @@ public class AchievementManager {
                     if (parts.length == 2) {
                         try {
                             int needed = Integer.parseInt(parts[1]);
-                            int have = stats.recipeCounts.getOrDefault(parts[0].toLowerCase(), 0);
+                            int have = stats.recipeCounts.getOrDefault(parts[0].toLowerCase(Locale.ROOT), 0);
                             meets = have >= needed;
                         } catch (NumberFormatException ignored) {
                         }
@@ -436,18 +437,12 @@ public class AchievementManager {
                 }
                 case CATEGORY_CRAFTS: {
                     // target format: "category:count"
-                    // We check if the crafted recipe's category matches
                     String[] parts = ach.target.split(":");
                     if (parts.length == 2) {
-                        String cat = parts[0].toLowerCase();
-                        if (cat.equals(recipe.category().toLowerCase())) {
-                            try {
-                                int needed = Integer.parseInt(parts[1]);
-                                // Sum all crafts in this category (approximation —
-                                // stats don't track per-category, so use total)
-                                meets = stats.totalCrafts >= needed;
-                            } catch (NumberFormatException ignored) {
-                            }
+                        try {
+                            int needed = Integer.parseInt(parts[1]);
+                            meets = getCategoryCraftCount(stats, parts[0]) >= needed;
+                        } catch (NumberFormatException ignored) {
                         }
                     }
                     break;
@@ -468,6 +463,21 @@ public class AchievementManager {
         }
 
         // Faz 0.9.0: do NOT save here — auto-save timer or shutdown handles it
+    }
+
+    /** Sum all recorded crafts whose recipe belongs to the given category. */
+    private int getCategoryCraftCount(StatsManager.PlayerStats stats, String category) {
+        if (stats == null || category == null) return 0;
+        com.phoenix.fish.api.PhoenixFishAPI api = plugin.getFishApi();
+        if (api == null) return 0;
+        int total = 0;
+        for (Map.Entry<String, Integer> e : stats.recipeCounts.entrySet()) {
+            CraftRecipe r = api.getCraftingRecipe(e.getKey());
+            if (r != null && category.equalsIgnoreCase(r.category())) {
+                total += e.getValue();
+            }
+        }
+        return total;
     }
 
     private void unlockAchievement(Player player, Achievement ach) {
@@ -502,7 +512,7 @@ public class AchievementManager {
             String soundName = plugin.getConfig().getString("achievements.unlock-sound",
                     "UI_TOAST_CHALLENGE_COMPLETE");
             try {
-                Sound sound = Sound.valueOf(soundName.toUpperCase());
+                Sound sound = Sound.valueOf(soundName.toUpperCase(Locale.ROOT));
                 player.playSound(player, sound, 0.7f, 1.0f);
             } catch (IllegalArgumentException ignored) {
             }

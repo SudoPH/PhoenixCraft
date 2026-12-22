@@ -111,9 +111,9 @@ public final class FavoritesManager {
         }
     }
 
-    /** Convenience wrapper — always forces. */
+    /** Convenience wrapper — only writes when the cache is dirty. */
     public void save() {
-        save(true);
+        save(false);
     }
 
     /**
@@ -128,7 +128,8 @@ public final class FavoritesManager {
      * @return true if the favorites feature is enabled in config.yml
      */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("favorites.enabled", true);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "favorites")
+                && plugin.getConfig().getBoolean("favorites.enabled", true);
     }
 
     /**

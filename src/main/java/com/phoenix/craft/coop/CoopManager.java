@@ -6,10 +6,13 @@ import com.phoenix.fish.api.PhoenixFishAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -41,6 +44,8 @@ public class CoopManager {
     private final PhoenixCraft plugin;
     private final Supplier<PhoenixFishAPI> fishApiSupplier;
     private final Map<UUID, CoopSession> sessions = new ConcurrentHashMap<>();
+    /** Items owed back to players who were offline when a session was cancelled. */
+    private final Map<UUID, List<ItemStack>> pendingRefunds = new ConcurrentHashMap<>();
 
     public CoopManager(PhoenixCraft plugin, Supplier<PhoenixFishAPI> fishApiSupplier) {
         this.plugin = plugin;
@@ -53,7 +58,7 @@ public class CoopManager {
         public final String hostName;
         public final String recipeId;
         public final Set<UUID> contributors = ConcurrentHashMap.newKeySet();
-        public final Map<UUID, Map<Integer, ItemStack>> contributions = new ConcurrentHashMap<>();
+        public final Map<UUID, List<ItemStack>> contributions = new ConcurrentHashMap<>();
         public final long createdAt;
 
         public CoopSession(UUID sessionId, UUID hostUuid, String hostName, String recipeId) {
@@ -70,11 +75,16 @@ public class CoopManager {
         if (api == null) return "coop-no-api";
         if (api.getCraftingRecipe(recipeId) == null) return "coop-recipe-unknown";
 
-        // Cancel any existing session the host already has.
-        sessions.values().removeIf(s -> s.hostUuid.equals(host.getUniqueId()));
+        // Cancel any existing session the host already has (refund contributions).
+        for (CoopSession old : new java.util.ArrayList<>(sessions.values())) {
+            if (old.hostUuid.equals(host.getUniqueId())) {
+                refundSession(old);
+                sessions.remove(old.sessionId);
+            }
+        }
 
         CoopSession session = new CoopSession(UUID.randomUUID(), host.getUniqueId(),
-                host.getName(), recipeId.toLowerCase());
+                host.getName(), recipeId.toLowerCase(Locale.ROOT));
         session.contributors.add(host.getUniqueId());
         sessions.put(session.sessionId, session);
         return null;
@@ -94,10 +104,85 @@ public class CoopManager {
         CoopSession session = findSessionByPlayer(contributor.getUniqueId());
         if (session == null) return "coop-not-in-session";
         if (item == null || item.getType().isAir()) return "coop-invalid-item";
+        if (slot < 0 || slot > 35) return "coop-invalid-item";
+        ItemStack actual = contributor.getInventory().getItem(slot);
+        if (actual == null || actual.getType().isAir()) return "coop-invalid-item";
+        // Remove the contributed stack from the player's inventory so
+        // materials are actually committed to the session.
+        ItemStack given = actual.clone();
+        contributor.getInventory().setItem(slot, null);
         session.contributions
-                .computeIfAbsent(contributor.getUniqueId(), k -> new HashMap<>())
-                .put(slot, item.clone());
+                .computeIfAbsent(contributor.getUniqueId(), k -> new java.util.concurrent.CopyOnWriteArrayList<>())
+                .add(given);
         return null;
+    }
+
+    /** Remove a player from their session (on quit). Host leaving cancels it. */
+    public void removePlayer(UUID uuid) {
+        if (uuid == null) return;
+        for (CoopSession s : new java.util.ArrayList<>(sessions.values())) {
+            if (s.hostUuid.equals(uuid)) {
+                refundSession(s);
+                sessions.remove(s.sessionId);
+                return;
+            }
+            if (s.contributors.remove(uuid)) {
+                List<ItemStack> mine = s.contributions.remove(uuid);
+                if (mine != null) refundItems(uuid, mine);
+            }
+        }
+    }
+
+    /** Cancel all active sessions and refund contributions (reload/disable). */
+    public void clear() {
+        for (CoopSession s : new java.util.ArrayList<>(sessions.values())) {
+            refundSession(s);
+        }
+        sessions.clear();
+    }
+
+    /** Give back contributions to a player when they join (offline refunds). */
+    public void refundPending(Player player) {
+        if (player == null) return;
+        List<ItemStack> items = pendingRefunds.remove(player.getUniqueId());
+        if (items == null || items.isEmpty()) return;
+        for (ItemStack item : items) {
+            if (item == null || item.getType().isAir()) continue;
+            var overflow = player.getInventory().addItem(item.clone());
+            for (ItemStack left : overflow.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), left);
+            }
+        }
+        player.sendMessage(plugin.getMessageManager().getMessage("coop-refunded", true,
+                java.util.Map.of("%count%", String.valueOf(items.size()))));
+    }
+
+    private void refundSession(CoopSession s) {
+        if (s == null) return;
+        for (Map.Entry<UUID, List<ItemStack>> e : s.contributions.entrySet()) {
+            refundItems(e.getKey(), e.getValue());
+        }
+        s.contributions.clear();
+    }
+
+    private void refundItems(UUID playerUuid, List<ItemStack> items) {
+        if (playerUuid == null || items == null || items.isEmpty()) return;
+        Player p = Bukkit.getPlayer(playerUuid);
+        if (p != null && p.isOnline()) {
+            for (ItemStack item : items) {
+                if (item == null || item.getType().isAir()) continue;
+                var overflow = p.getInventory().addItem(item.clone());
+                for (ItemStack left : overflow.values()) {
+                    p.getWorld().dropItemNaturally(p.getLocation(), left);
+                }
+            }
+        } else {
+            List<ItemStack> stash = pendingRefunds.computeIfAbsent(playerUuid,
+                    k -> new java.util.concurrent.CopyOnWriteArrayList<>());
+            for (ItemStack item : items) {
+                if (item != null && !item.getType().isAir()) stash.add(item.clone());
+            }
+        }
     }
 
     public String craftSession(Player host) {
@@ -110,14 +195,12 @@ public class CoopManager {
         CraftRecipe recipe = api.getCraftingRecipe(session.recipeId);
         if (recipe == null) return "coop-recipe-unknown";
 
-        // Aggregate all contributions.
-        Map<org.bukkit.Material, Integer> pooled = new HashMap<>();
-        for (Map<UUID, Map<Integer, ItemStack>> outer : java.util.List.of(session.contributions)) {
-            for (Map<Integer, ItemStack> inner : outer.values()) {
-                for (ItemStack is : inner.values()) {
-                    if (is != null && !is.getType().isAir()) {
-                        pooled.merge(is.getType(), is.getAmount(), Integer::sum);
-                    }
+        // Aggregate all contributions by type + custom-model-data.
+        Map<String, Integer> pooled = new HashMap<>();
+        for (List<ItemStack> inner : session.contributions.values()) {
+            for (ItemStack is : inner) {
+                if (is != null && !is.getType().isAir()) {
+                    pooled.merge(itemKey(is), is.getAmount(), Integer::sum);
                 }
             }
         }
@@ -129,9 +212,12 @@ public class CoopManager {
             if (ing == null) continue;
             ItemStack ingItem = ing.item();
             if (ingItem == null) return "coop-insufficient-materials";
-            int have = pooled.getOrDefault(ingItem.getType(), 0);
+            int have = pooled.getOrDefault(itemKey(ingItem), 0);
             if (have < ing.amount()) return "coop-insufficient-materials";
         }
+        // Mark consumed contributions so a later contribution call cannot
+        // reuse the same materials for another craft.
+        session.contributions.clear();
 
         // Execute: grant result + XP to each contributor.
         ItemStack resultItem = recipe.resultItem();   // null-checked below
@@ -151,6 +237,24 @@ public class CoopManager {
             // Split XP evenly (min 1 each).
             int xpShare = Math.max(1, recipe.xpReward() / contributorCount);
             try { api.addCraftingXp(cp, xpShare); } catch (Throwable ignored) {}
+            try {
+                if (plugin.getStatsManager() != null && plugin.getStatsManager().isEnabled()) {
+                    plugin.getStatsManager().recordCraft(cp, recipe, 1, xpShare);
+                }
+                if (plugin.getDiscoveryManager() != null && plugin.getDiscoveryManager().isEnabled()) {
+                    int bonus = plugin.getDiscoveryManager().checkDiscovery(cp, recipe, 1);
+                    if (bonus > 0) api.addCraftingXp(cp, bonus);
+                }
+                if (plugin.getAchievementManager() != null && plugin.getAchievementManager().isEnabled()) {
+                    plugin.getAchievementManager().checkAchievements(cp, recipe, 1);
+                }
+                if (plugin.getDecayManager() != null && plugin.getDecayManager().isEnabled()) {
+                    plugin.getDecayManager().recordCraft(cu, recipe.id());
+                }
+                if (plugin.getMultiStepManager() != null && plugin.getMultiStepManager().isEnabled()) {
+                    plugin.getMultiStepManager().recordStepCraft(cu, recipe.id());
+                }
+            } catch (Throwable ignored) {}
         }
 
         // Consume one set of materials from the pool (best-effort — we don't
@@ -173,9 +277,24 @@ public class CoopManager {
         return Collections.unmodifiableCollection(sessions.values());
     }
 
+    private String itemKey(ItemStack item) {
+        int cmd = 0;
+        try {
+            if (item.hasItemMeta()) {
+                ItemMeta m = item.getItemMeta();
+                if (m != null && m.hasCustomModelData()) {
+                    Integer c = m.getCustomModelData();
+                    if (c != null) cmd = c;
+                }
+            }
+        } catch (Exception ignored) {}
+        return item.getType().name() + ":" + cmd;
+    }
+
     public void cancelSession(Player host) {
         CoopSession s = findSessionByPlayer(host.getUniqueId());
         if (s != null && s.hostUuid.equals(host.getUniqueId())) {
+            refundSession(s);
             sessions.remove(s.sessionId);
         }
     }

@@ -3,21 +3,31 @@ package com.phoenix.craft.crafting;
 import com.phoenix.craft.PhoenixCraft;
 import com.phoenix.craft.attributes.RecipeAttributesManager;
 import com.phoenix.fish.api.CraftRecipe;
-import com.phoenix.fish.api.CraftResult;
 import com.phoenix.fish.api.PhoenixFishAPI;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
-import java.util.UUID;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 
 /**
- * Wraps the PhoenixFish {@code craft()} call with extended outcome rolls:
- * success/fail (F4) and critical success (F5).
+ * Rolls the F4 success/failure chance and F5 critical success chance for a
+ * recipe, using per-recipe values from {@link RecipeAttributesManager}.
  *
- * <p>If a recipe has no extended attributes, this manager delegates straight
- * to PhoenixFish's API — zero behavior change from v1.0.6.</p>
+ * <p><b>Design:</b> the success roll happens BEFORE PhoenixFish's craft call.
+ * If the roll fails, the caller consumes the ingredients only when the recipe
+ * has {@code consume-on-fail: true} and never calls PhoenixFish — so no item
+ * or XP has to be revoked afterwards (revoking was unreliable: PhoenixFish's
+ * {@code addCraftingXp} ignores negative amounts, and removing by material
+ * could delete the wrong stack).</p>
+ *
+ * <p>Critical success is applied AFTER a successful craft: extra result
+ * copies are granted and bonus XP is added through the PhoenixFish API.</p>
+ *
+ * <p>If a recipe has no attributes entry, success chance is 1.0 and crit
+ * chance is 0.0 — behavior is identical to plain PhoenixFish crafting.</p>
  *
  * @since 1.0.7 (features #4, #5)
  */
@@ -35,130 +45,165 @@ public class CraftingOutcomeManager {
         this.attributes = attributes;
     }
 
-    /**
-     * Outcome of a single craft attempt with extended semantics.
-     */
-    public record Outcome(
-            CraftResult baseResult,    // raw result from PhoenixFish (SUCCESS / LOW_LEVEL / etc.)
-            boolean rolled,            // true if we applied success/crit rolls
-            boolean success,           // true if the craft actually produced an item
-            boolean critical,          // true if a crit roll happened (only on success)
-            int outputMultiplier,      // 1 (normal) or N (crit) — applied to result count
-            int xpMultiplier           // 1 (normal) or N (crit) — applied to XP reward
-    ) {
-        public static Outcome passthrough(CraftResult r) {
-            return new Outcome(r, false, r == CraftResult.SUCCESS, false, 1, 1);
-        }
-        public static Outcome failed(CraftResult r) {
-            return new Outcome(r, true, false, false, 0, 0);
-        }
-        public static Outcome successNormal(CraftResult r) {
-            return new Outcome(r, true, true, false, 1, 1);
-        }
-        public static Outcome successCrit(CraftResult r, int outMult, int xpMult) {
-            return new Outcome(r, true, true, true, outMult, xpMult);
-        }
+    /** Configured success chance in [0.0, 1.0] (1.0 = always succeeds). */
+    public double successChance(String recipeId) {
+        return attributes.getSuccessChance(recipeId);
+    }
+
+    /** Configured crit chance in [0.0, 1.0] (0.0 = never crits). */
+    public double critChance(String recipeId) {
+        return attributes.getCritChance(recipeId);
+    }
+
+    /** Roll the F4 success check. Returns true when the craft may proceed. */
+    public boolean rollSuccess(String recipeId) {
+        double chance = successChance(recipeId);
+        if (chance >= 1.0) return true;
+        if (chance <= 0.0) return false;
+        return ThreadLocalRandom.current().nextDouble() < chance;
+    }
+
+    /** Roll the F5 critical success check. */
+    public boolean rollCrit(String recipeId) {
+        double chance = critChance(recipeId);
+        if (chance <= 0.0) return false;
+        if (chance >= 1.0) return true;
+        return ThreadLocalRandom.current().nextDouble() < chance;
+    }
+
+    /** True if a failed roll should still consume the recipe ingredients. */
+    public boolean consumeOnFail(String recipeId) {
+        return attributes.consumeOnFail(recipeId);
+    }
+
+    /** Extra result copies granted on crit for {@code baseCrafts} normal crafts. */
+    public int critExtraResultCount(String recipeId, int baseCrafts) {
+        int mult = (int) Math.round(attributes.getCritOutputMultiplier(recipeId));
+        if (mult <= 1 || baseCrafts <= 0) return 0;
+        return baseCrafts * (mult - 1);
+    }
+
+    /** Bonus XP granted on crit for {@code baseXp} normal XP. */
+    public int critBonusXp(String recipeId, int baseXp) {
+        int mult = (int) Math.round(attributes.getCritXpMultiplier(recipeId));
+        if (mult <= 1 || baseXp <= 0) return 0;
+        return baseXp * (mult - 1);
     }
 
     /**
-     * Apply success/crit rolls on top of an ALREADY-SUCCESSFUL PhoenixFish
-     * craft. The caller has already invoked {@code api.craft(player, recipe)}
-     * and received {@link CraftResult#SUCCESS}. This method:
-     * <ul>
-     *   <li>Rolls the success chance (F4). On failure, revokes the result
-     *       item + XP that PhoenixFish just granted.</li>
-     *   <li>Rolls the crit chance (F5). On crit, grants extra output items
-     *       + extra XP.</li>
-     * </ul>
-     *
-     * <p>If the recipe has no extended attributes (both chances at defaults),
-     * this method is a no-op passthrough.</p>
+     * Scale an ingredient amount by the F7 material scale factor. Rounds to
+     * the nearest whole item, always at least 1 for a positive base amount.
      */
-    public Outcome applyRolls(Player player, CraftRecipe recipe) {
-        double successChance = attributes.getSuccessChance(recipe.id());
-        double critChance = attributes.getCritChance(recipe.id());
-
-        // If both are at defaults (1.0 / 0.0), skip rolling entirely.
-        if (successChance >= 1.0 && critChance <= 0.0) {
-            return Outcome.passthrough(CraftResult.SUCCESS);
-        }
-
-        ThreadLocalRandom rng = ThreadLocalRandom.current();
-        PhoenixFishAPI api = fishApiSupplier.get();
-
-        // F4: success roll
-        if (successChance < 1.0 && rng.nextDouble() >= successChance) {
-            // Failure — revoke the result item + XP that PhoenixFish just granted.
-            if (api != null) {
-                try { api.addCraftingXp(player, -recipe.xpReward()); } catch (Throwable ignored) {}
-            }
-            removeOneResultItem(player, recipe.resultItem());
-            return Outcome.failed(CraftResult.SUCCESS);
-        }
-
-        // F5: crit roll
-        if (critChance > 0.0 && rng.nextDouble() < critChance) {
-            int outMult = (int) Math.round(attributes.getCritOutputMultiplier(recipe.id()));
-            int xpMult = (int) Math.round(attributes.getCritXpMultiplier(recipe.id()));
-            if (outMult < 1) outMult = 1;
-            if (xpMult < 1) xpMult = 1;
-            for (int i = 1; i < outMult; i++) {
-                giveItem(player, recipe.resultItem());
-            }
-            if (xpMult > 1 && api != null) {
-                try { api.addCraftingXp(player, recipe.xpReward() * (xpMult - 1)); }
-                catch (Throwable ignored) {}
-            }
-            return Outcome.successCrit(CraftResult.SUCCESS, outMult, xpMult);
-        }
-
-        return Outcome.successNormal(CraftResult.SUCCESS);
+    public static int scaledAmount(int baseAmount, double scale) {
+        if (baseAmount <= 0) return 0;
+        if (scale <= 0.0 || scale == 1.0) return baseAmount;
+        return Math.max(1, (int) Math.round(baseAmount * scale));
     }
 
     /**
-     * Legacy entry point — kept for API completeness but NOT used by the
-     * main craft path (which calls {@link #applyRolls} after PhoenixFish's
-     * own {@code craft()} succeeds). Calling this method directly will
-     * execute a SECOND craft via PhoenixFish — usually not what you want.
+     * Grant extra copies of the recipe result (crit bonus). Overflow is
+     * dropped naturally at the player's feet, same as normal crafting.
      */
-    public Outcome craft(Player player, CraftRecipe recipe) {
-        PhoenixFishAPI api = fishApiSupplier.get();
-        if (api == null) return Outcome.passthrough(CraftResult.NO_DATA);
-        CraftResult base;
-        try {
-            base = api.craft(player, recipe);
-        } catch (Throwable t) {
-            return Outcome.passthrough(CraftResult.INTERNAL_ERROR);
-        }
-        if (base != CraftResult.SUCCESS) return Outcome.passthrough(base);
-        return applyRolls(player, recipe);
-    }
-
-    private void removeOneResultItem(Player player, ItemStack result) {
-        if (result == null) return;
-        var inv = player.getInventory();
-        ItemStack[] contents = inv.getContents();
-        for (int i = 0; i < contents.length; i++) {
-            ItemStack is = contents[i];
-            if (is == null || is.getType() != result.getType()) continue;
-            if (is.getAmount() <= 1) {
-                inv.setItem(i, null);
-            } else {
-                is.setAmount(is.getAmount() - 1);
-                inv.setItem(i, is);
-            }
-            player.updateInventory();
-            return;
-        }
-    }
-
-    private void giveItem(Player player, ItemStack item) {
-        if (item == null) return;
-        var overflow = player.getInventory().addItem(item.clone());
-        for (ItemStack leftover : overflow.values()) {
-            if (player.getWorld() != null) {
+    public void giveExtraResults(Player player, CraftRecipe recipe, int copies) {
+        if (player == null || recipe == null || copies <= 0) return;
+        ItemStack template = recipe.resultItem();
+        if (template == null) return;
+        for (int i = 0; i < copies; i++) {
+            ItemStack extra = template.clone();
+            Map<Integer, ItemStack> overflow = player.getInventory().addItem(extra);
+            for (ItemStack leftover : overflow.values()) {
                 player.getWorld().dropItemNaturally(player.getLocation(), leftover);
             }
+        }
+    }
+
+    /** Award bonus XP (crit bonus) through PhoenixFish's crafting XP system. */
+    public void awardBonusXp(Player player, int amount) {
+        if (player == null || amount <= 0) return;
+        PhoenixFishAPI api = fishApiSupplier.get();
+        if (api == null) return;
+        try {
+            api.addCraftingXp(player, amount);
+        } catch (Throwable t) {
+            plugin.getLogger().warning("Failed to award bonus XP to " + player.getName()
+                    + ": " + t.getMessage());
+        }
+    }
+
+    /**
+     * Consume the recipe's ingredients from the player's inventory for a
+     * failed success roll when {@code consume-on-fail} is enabled. Supports
+     * scaled amounts (F7). All-or-nothing: if any ingredient is missing, the
+     * inventory is restored from a snapshot.
+     */
+    public boolean consumeIngredients(Player player, CraftRecipe recipe, double materialScale) {
+        if (player == null || recipe == null) return false;
+        List<CraftRecipe.Ingredient> ingredients = recipe.ingredients();
+        if (ingredients == null || ingredients.isEmpty()) return true;
+
+        // Snapshot slots 0..35 so a partial consumption can be rolled back.
+        ItemStack[] snapshot = new ItemStack[36];
+        ItemStack[] contents = player.getInventory().getContents();
+        int len = Math.min(36, contents.length);
+        for (int i = 0; i < len; i++) {
+            snapshot[i] = contents[i] == null ? null : contents[i].clone();
+        }
+
+        for (CraftRecipe.Ingredient ing : ingredients) {
+            if (ing == null) continue;
+            ItemStack item = ing.item();
+            if (item == null) continue;
+            int need = scaledAmount(ing.amount(), materialScale);
+            if (need <= 0) continue;
+            if (!takeMatching(player, item, need)) {
+                for (int i = 0; i < len; i++) {
+                    player.getInventory().setItem(i, snapshot[i]);
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Take {@code needed} items matching template (type + custom-model-data). */
+    private boolean takeMatching(Player player, ItemStack template, int needed) {
+        int remaining = needed;
+        // Main inventory (9..35) first, then hotbar (0..8) — same as PhoenixFish.
+        for (int pass = 0; pass < 2 && remaining > 0; pass++) {
+            int from = pass == 0 ? 9 : 0;
+            int to = pass == 0 ? 35 : 8;
+            for (int slot = from; slot <= to && remaining > 0; slot++) {
+                ItemStack inv = player.getInventory().getItem(slot);
+                if (!matches(inv, template)) continue;
+                int take = Math.min(inv.getAmount(), remaining);
+                if (take >= inv.getAmount()) {
+                    player.getInventory().setItem(slot, null);
+                } else {
+                    inv.setAmount(inv.getAmount() - take);
+                    player.getInventory().setItem(slot, inv);
+                }
+                remaining -= take;
+            }
+        }
+        return remaining == 0;
+    }
+
+    private boolean matches(ItemStack inv, ItemStack template) {
+        if (inv == null || template == null) return false;
+        if (inv.getType() != template.getType()) return false;
+        return getCmd(inv) == getCmd(template);
+    }
+
+    @SuppressWarnings("deprecation")
+    private int getCmd(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return 0;
+        var meta = item.getItemMeta();
+        if (meta == null || !meta.hasCustomModelData()) return 0;
+        try {
+            Integer cmd = meta.getCustomModelData();
+            return cmd != null ? cmd : 0;
+        } catch (Exception e) {
+            return 0;
         }
     }
 }

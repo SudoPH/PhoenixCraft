@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Supplier;
+import com.phoenix.craft.config.FeatureFlags;
 
 /**
  * Persistent crafting queue (F10). Players queue up to N crafts; a 1-tick
@@ -38,23 +39,41 @@ public class CraftingQueueManager {
 
     private final PhoenixCraft plugin;
     private final Supplier<PhoenixFishAPI> fishApiSupplier;
-    private final int maxQueueSize;
     private final ConcurrentLinkedQueue<QueuedCraft> queue = new ConcurrentLinkedQueue<>();
     private final Map<UUID, Integer> perPlayerCount = new ConcurrentHashMap<>();
     private volatile BukkitTask executorTask;
     private volatile boolean dirty = false;
+    private int unsavedDrains = 0;
 
     public record QueuedCraft(UUID playerUuid, String recipeId, long queuedAt) {}
+
+    /** Executes one queued craft on the main thread. Returns null on success or a failure reason. */
+    public interface CraftExecutor {
+        String execute(Player player, CraftRecipe recipe);
+    }
+
+    private volatile CraftExecutor executor;
 
     public CraftingQueueManager(PhoenixCraft plugin,
                                  Supplier<PhoenixFishAPI> fishApiSupplier) {
         this.plugin = plugin;
         this.fishApiSupplier = fishApiSupplier;
-        this.maxQueueSize = plugin.getConfig().getInt("features.crafting-queue.max-per-player", 100);
         load();
         startExecutor();
         plugin.getLogger().info("CraftingQueueManager enabled — "
                 + queue.size() + " queued crafts restored.");
+    }
+
+    public boolean isEnabled() {
+        return FeatureFlags.isEnabled(plugin, "crafting-queue");
+    }
+
+    public void setExecutor(CraftExecutor executor) {
+        this.executor = executor;
+    }
+
+    public int getMaxQueueSize() {
+        return Math.max(1, plugin.getConfig().getInt("features.crafting-queue.max-per-player", 100));
     }
 
     // =====================================================================
@@ -69,11 +88,12 @@ public class CraftingQueueManager {
      * </ul>
      */
     public String enqueue(Player player, String recipeId) {
-        if (recipeId == null) return "queue-recipe-unknown";
-        recipeId = recipeId.toLowerCase();
+        if (!isEnabled()) return "queue-disabled";
+        if (player == null || recipeId == null) return "queue-recipe-unknown";
+        recipeId = recipeId.toLowerCase(java.util.Locale.ROOT);
 
         int current = perPlayerCount.getOrDefault(player.getUniqueId(), 0);
-        if (current >= maxQueueSize) return "queue-full";
+        if (current >= getMaxQueueSize()) return "queue-full";
 
         PhoenixFishAPI api = fishApiSupplier.get();
         if (api == null) return "queue-no-api";
@@ -124,44 +144,66 @@ public class CraftingQueueManager {
     }
 
     private void drainOne() {
+        if (!isEnabled()) return;
         QueuedCraft qc = queue.poll();
         if (qc == null) return;
+        // The queue changed — mark dirty immediately so shutdown saves the
+        // post-poll state. Periodic flush every 10 drains (or when empty)
+        // keeps the on-disk queue close to reality so a crash cannot replay
+        // already-completed crafts.
+        dirty = true;
+        unsavedDrains++;
         perPlayerCount.computeIfPresent(qc.playerUuid, (k, v) -> v <= 1 ? null : v - 1);
-
-        Player player = Bukkit.getPlayer(qc.playerUuid);
-        if (player == null || !player.isOnline()) {
-            // Player offline — leave the craft in the queue (re-add) so it
-            // resumes when they rejoin. Actually we polled it, so re-add.
-            queue.add(qc);
-            perPlayerCount.merge(qc.playerUuid, 1, Integer::sum);
-            return;
-        }
-
-        PhoenixFishAPI api = fishApiSupplier.get();
-        if (api == null) {
-            // API down — re-queue and try next tick.
-            queue.add(qc);
-            perPlayerCount.merge(qc.playerUuid, 1, Integer::sum);
-            return;
-        }
-        CraftRecipe recipe = api.getCraftingRecipe(qc.recipeId);
-        if (recipe == null) return; // recipe was removed — drop from queue
-
         try {
-            CraftResult result = api.craft(player, recipe);
-            if (result == CraftResult.MISSING_MATERIALS || result == CraftResult.LOW_LEVEL) {
-                // Stop processing this player's queue — they can't craft anymore.
-                cancelAll(qc.playerUuid);
-                if (player.isOnline()) {
-                    player.sendMessage(plugin.getMessageManager().getMessage(
-                            "queue-stopped", true,
-                            Map.of("%reason%", result.name().toLowerCase(),
-                                   "%recipe%", qc.recipeId)));
-                }
+            Player player = Bukkit.getPlayer(qc.playerUuid);
+            if (player == null || !player.isOnline()) {
+                // Player offline — leave the craft in the queue (re-add) so it
+                // resumes when they rejoin. Actually we polled it, so re-add.
+                queue.add(qc);
+                perPlayerCount.merge(qc.playerUuid, 1, Integer::sum);
+                return;
             }
-        } catch (Throwable t) {
-            plugin.getLogger().warning("Queue craft failed for " + player.getName()
-                    + " recipe=" + qc.recipeId + ": " + t.getMessage());
+
+            PhoenixFishAPI api = fishApiSupplier.get();
+            if (api == null) {
+                // API down — re-queue and try next tick.
+                queue.add(qc);
+                perPlayerCount.merge(qc.playerUuid, 1, Integer::sum);
+                return;
+            }
+            CraftRecipe recipe = api.getCraftingRecipe(qc.recipeId);
+            if (recipe == null) return; // recipe was removed — drop from queue
+
+            try {
+                CraftExecutor exec = executor;
+                String failureReason = null;
+                if (exec != null) {
+                    failureReason = exec.execute(player, recipe);
+                } else {
+                    CraftResult result = api.craft(player, recipe);
+                    if (result != CraftResult.SUCCESS) {
+                        failureReason = result.name().toLowerCase(java.util.Locale.ROOT);
+                    }
+                }
+                if (failureReason != null) {
+                    // Stop processing this player's queue — they can't craft anymore.
+                    cancelAll(qc.playerUuid);
+                    if (player.isOnline()) {
+                        player.sendMessage(plugin.getMessageManager().getMessage(
+                                "queue-stopped", true,
+                                Map.of("%reason%", failureReason,
+                                       "%recipe%", qc.recipeId)));
+                    }
+                }
+            } catch (Throwable t) {
+                plugin.getLogger().warning("Queue craft failed for " + player.getName()
+                        + " recipe=" + qc.recipeId + ": " + t.getMessage());
+            }
+        } finally {
+            if (queue.isEmpty() || unsavedDrains >= 10) {
+                unsavedDrains = 0;
+                saveAsync();
+            }
         }
     }
 
@@ -185,7 +227,7 @@ public class CraftingQueueManager {
                 String recipeId = s.getString("recipe", "");
                 long queuedAt = s.getLong("queued-at", System.currentTimeMillis());
                 if (recipeId.isBlank()) continue;
-                queue.add(new QueuedCraft(uuid, recipeId.toLowerCase(), queuedAt));
+                queue.add(new QueuedCraft(uuid, recipeId.toLowerCase(java.util.Locale.ROOT), queuedAt));
                 perPlayerCount.merge(uuid, 1, Integer::sum);
             } catch (IllegalArgumentException ignored) {}
         }

@@ -7,19 +7,38 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class CraftTabCompleter implements TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
             "rods", "rod", "baits", "bait", "stats", "achievements",
-            "search", "recipes", "sell", "help");
+            "search", "recipes", "craftbook", "rent", "blackmarket",
+            "table", "queue", "coop", "sell", "help");
+
+    private static final List<String> QUEUE_ACTIONS = List.of("add", "cancel");
+    private static final List<String> COOP_ACTIONS = List.of("host", "join", "contribute", "craft", "cancel", "leave");
 
     @Override
     public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                        @NotNull String alias, @NotNull String[] args) {
+        if (!sender.hasPermission("phoenixcraft.use") && !sender.hasPermission("phoenixcraft.admin")) {
+            return List.of();
+        }
+        if (args.length == 2) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            List<String> pool = switch (args[0].toLowerCase(Locale.ROOT)) {
+                case "queue", "kuyruk" -> QUEUE_ACTIONS;
+                case "coop", "ortak" -> COOP_ACTIONS;
+                default -> List.of();
+            };
+            List<String> out = new ArrayList<>();
+            for (String a : pool) if (a.startsWith(prefix)) out.add(a);
+            return out;
+        }
         if (args.length != 1) return List.of();
 
-        String prefix = args[0].toLowerCase();
+        String prefix = args[0].toLowerCase(Locale.ROOT);
         List<String> out = new ArrayList<>();
 
         // Always include basic subcommands

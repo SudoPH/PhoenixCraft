@@ -10,6 +10,7 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -62,7 +63,7 @@ public class MessageManager {
     /** One-shot warning cache — each missing key is logged AT MOST once. */
     private final Set<String> warnedMissingKeys = ConcurrentHashMap.newKeySet();
 
-    /** Modular lang domains loaded by LangManager (mirrored here for cascade). */
+    /** Modular lang domains loaded from lang/<lang>/<domain>.yml. */
     private static final String[] LANG_DOMAINS = {
         "crafting", "achievements", "blackmarket",
         "rental", "stats", "commands", "misc"
@@ -83,14 +84,19 @@ public class MessageManager {
         // Save default config if missing
         plugin.saveDefaultConfig();
 
-        // Always extract bundled English + Turkish flat files.
-        plugin.saveResource("messages_en.yml", false);
-        plugin.saveResource("messages_tr.yml", false);
+        // Extract bundled English + Turkish flat files only when missing
+        // (saveResource(..., false) logs a warning on every startup if the
+        // file already exists in the data folder).
+        for (String bundled : new String[]{"messages_en.yml", "messages_tr.yml"}) {
+            if (!new File(plugin.getDataFolder(), bundled).exists()) {
+                plugin.saveResource(bundled, false);
+            }
+        }
 
         // Read the requested language code from config (lowercased, trimmed).
         String requestedLang = plugin.getConfig().getString("settings.language", "en");
         if (requestedLang == null) requestedLang = "en";
-        requestedLang = requestedLang.trim().toLowerCase();
+        requestedLang = requestedLang.trim().toLowerCase(Locale.ROOT);
 
         // Resolve the actual language — accept ANY code if the file exists.
         String resolvedLang = requestedLang;

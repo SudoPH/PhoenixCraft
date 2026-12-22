@@ -57,7 +57,7 @@ public class StatsManager {
 
     public StatsManager(PhoenixCraft plugin) {
         this.plugin = plugin;
-        this.enabledAtBoot = plugin.getConfig().getBoolean("stats.enabled", true);
+        this.enabledAtBoot = com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "stats");
         if (enabledAtBoot) {
             load();
             plugin.getLogger().info("StatsManager enabled — tracking " + cache.size() + " players.");
@@ -68,7 +68,8 @@ public class StatsManager {
 
     /** Live config read — picks up /pcraft reload changes immediately. */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("stats.enabled", true);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "stats")
+                && plugin.getConfig().getBoolean("stats.enabled", true);
     }
 
     // =====================================================================
@@ -119,7 +120,6 @@ public class StatsManager {
      * a sync task (Bukkit YAML API is not thread-safe).
      */
     public synchronized void save() {
-        if (!isEnabled()) return;
         if (!dirty) return;
 
         File file = getStatsFile();
@@ -210,29 +210,21 @@ public class StatsManager {
      * @return list of (uuid, totalCrafts) pairs, descending by totalCrafts
      */
     public List<Map.Entry<UUID, Integer>> getTopCrafters(int limit) {
-        if (!isEnabled()) return Collections.emptyList();
+        if (!isEnabled() || limit <= 0) return Collections.emptyList();
 
         // Faz 0.9.0: use cached leaderboard if available
-        if (cachedLeaderboard != null) {
-            if (cachedLeaderboard.size() <= limit) {
-                return cachedLeaderboard;
+        List<Map.Entry<UUID, Integer>> board = cachedLeaderboard;
+        if (board == null) {
+            List<Map.Entry<UUID, Integer>> all = new ArrayList<>();
+            for (Map.Entry<UUID, PlayerStats> entry : cache.entrySet()) {
+                all.add(Map.entry(entry.getKey(), entry.getValue().totalCrafts));
             }
-            return cachedLeaderboard.subList(0, limit);
+            all.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+            board = Collections.unmodifiableList(all);
+            cachedLeaderboard = board;
         }
-
-        List<Map.Entry<UUID, Integer>> all = new ArrayList<>();
-        for (Map.Entry<UUID, PlayerStats> entry : cache.entrySet()) {
-            all.add(Map.entry(entry.getKey(), entry.getValue().totalCrafts));
-        }
-        all.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
-
-        // Cache the full sorted list
-        cachedLeaderboard = all;
-
-        if (all.size() > limit) {
-            return all.subList(0, limit);
-        }
-        return all;
+        if (board.size() <= limit) return board;
+        return new ArrayList<>(board.subList(0, limit));
     }
 
     /**

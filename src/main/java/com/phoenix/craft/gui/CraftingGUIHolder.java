@@ -14,7 +14,8 @@ public final class CraftingGUIHolder implements InventoryHolder {
     public enum ScreenType {
         MAIN,
         CATEGORY,
-        DETAIL
+        DETAIL,
+        TABLE
     }
 
     private final ScreenType screenType;

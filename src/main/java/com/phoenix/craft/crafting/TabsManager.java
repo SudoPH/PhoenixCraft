@@ -7,6 +7,7 @@ import com.phoenix.fish.api.PhoenixFishAPI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
@@ -59,7 +60,7 @@ public class TabsManager {
         java.util.Set<String> distinct = new java.util.LinkedHashSet<>();
         for (CraftRecipe r : all) {
             if (r.category() != null && !r.category().isBlank()) {
-                distinct.add(r.category().toLowerCase());
+                distinct.add(r.category().toLowerCase(Locale.ROOT));
             }
         }
 
@@ -68,7 +69,7 @@ public class TabsManager {
         List<String> ordered = new ArrayList<>();
         for (String p : priority) {
             if (p == null) continue;
-            String pl = p.toLowerCase();
+            String pl = p.toLowerCase(Locale.ROOT);
             // Set.remove returns boolean (not Boolean) — no unboxing NPE.
             if (distinct.remove(pl)) ordered.add(pl);
         }
@@ -91,9 +92,9 @@ public class TabsManager {
     /** Returns the localized display name for a tab. */
     public String getTabDisplayName(String tab) {
         if (tab == null) return "???";
-        String key = "tab-" + tab.toLowerCase();
+        String key = "tab-" + tab.toLowerCase(Locale.ROOT);
         String msg = plugin.getMessageManager().getPlainMessage(key);
         // Missing key returns the key itself — fall back to capitalized tab.
-        return msg.equals(key) ? tab.substring(0, 1).toUpperCase() + tab.substring(1) : msg;
+        return msg.equals(key) ? tab.substring(0, 1).toUpperCase(Locale.ROOT) + tab.substring(1) : msg;
     }
 }

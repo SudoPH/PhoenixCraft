@@ -5,6 +5,7 @@ import com.phoenix.craft.gui.CraftingGUIHolder;
 import com.phoenix.craft.gui.CraftingGUIManager;
 import com.phoenix.craft.gui.PlayerGUIState;
 import com.phoenix.craft.recipes.RecipeManager;
+import com.phoenix.craft.table.CraftingTableManager;
 import com.phoenix.craft.util.MessageManager;
 import com.phoenix.fish.api.PhoenixFishAPI;
 import org.bukkit.NamespacedKey;
@@ -13,8 +14,11 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.player.AsyncPlayerChatEvent;
+import io.papermc.paper.event.player.AsyncChatEvent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -23,6 +27,7 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * All PhoenixCraft GUI + chat interactions are captured here.
@@ -36,18 +41,15 @@ public class CraftingListener implements Listener {
     private final CraftingGUIManager gui;
     private final PhoenixFishAPI fishApi;
     private final MessageManager messages;
-    private final RecipeManager recipeManager;
     private final NamespacedKey actionKey;
     private final NamespacedKey valueKey;
 
     public CraftingListener(PhoenixCraft plugin, CraftingGUIManager gui,
-                             PhoenixFishAPI fishApi, MessageManager messages,
-                             RecipeManager recipeManager) {
+                             PhoenixFishAPI fishApi, MessageManager messages) {
         this.plugin = plugin;
         this.gui = gui;
         this.fishApi = fishApi;
         this.messages = messages;
-        this.recipeManager = recipeManager;
         this.actionKey = gui.getActionKey();
         this.valueKey = gui.getValueKey();
     }
@@ -59,7 +61,13 @@ public class CraftingListener implements Listener {
 
         if (!(topInv.getHolder() instanceof CraftingGUIHolder holder)) return;
 
-        // Always cancel — these are pure view-only GUIs
+        // F2 — the 3x3 crafting table GUI has interactive grid slots.
+        if (holder.getScreenType() == CraftingGUIHolder.ScreenType.TABLE) {
+            handleTableClick(event, topInv);
+            return;
+        }
+
+        // Always cancel — all other GUIs are pure view-only
         event.setCancelled(true);
 
         // Ignore clicks outside the top inventory (player inventory clicks)
@@ -75,7 +83,7 @@ public class CraftingListener implements Listener {
         String action = meta.getPersistentDataContainer().get(actionKey, PersistentDataType.STRING);
         if (action == null) return;
 
-        Player player = (Player) event.getWhoClicked();
+        if (!(event.getWhoClicked() instanceof Player player)) return;
         String value = meta.getPersistentDataContainer().get(valueKey, PersistentDataType.STRING);
 
         // Detect shift-click for bulk crafting
@@ -136,17 +144,43 @@ public class CraftingListener implements Listener {
                 // a hint telling the player to use /pcraft rent for now.
                 player.sendMessage(messages.getMessage("rental-usage", true));
             }
-            case "blackmarket_purchase" -> {
-                // value format: "recipeId:price"
+            case "queue_add" -> {
+                if (value != null) gui.handleQueueAdd(player, value, 1);
+            }
+            case "batch_preview" -> {
+                if (value != null) gui.openBatchPreview(player, value);
+            }
+            case "batch_confirm" -> {
                 if (value != null) {
-                    String[] parts = value.split(":", 2);
-                    if (parts.length == 2) {
+                    int sep = value.lastIndexOf(':');
+                    if (sep > 0) {
+                        String id = value.substring(0, sep);
+                        int count = 1;
                         try {
-                            String recipeId = parts[0];
-                            double price = Double.parseDouble(parts[1]);
-                            gui.handleBlackMarketPurchase(player, recipeId, price);
+                            count = Integer.parseInt(value.substring(sep + 1));
                         } catch (NumberFormatException ignored) {
                         }
+                        gui.handleBatchConfirm(player, id, count);
+                    }
+                }
+            }
+            case "open_table" -> gui.openCraftingTable(player);
+            case "open_queue" -> gui.openQueueMenu(player);
+            case "open_coop" -> gui.openCoopHelp(player);
+            case "blackmarket_purchase" -> {
+                // value format: "recipeId:price" — split on the LAST colon so
+                // recipe ids containing ':' are not truncated. The handler
+                // re-reads the authoritative price from BlackMarketManager.
+                if (value != null) {
+                    int sep = value.lastIndexOf(':');
+                    if (sep > 0) {
+                        String recipeId = value.substring(0, sep);
+                        double price = 0.0;
+                        try {
+                            price = Double.parseDouble(value.substring(sep + 1));
+                        } catch (NumberFormatException ignored) {
+                        }
+                        gui.handleBlackMarketPurchase(player, recipeId, price);
                     }
                 }
             }
@@ -164,7 +198,11 @@ public class CraftingListener implements Listener {
                 player.playSound(player, org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.5f, 1.0f);
             }
             case "back_to_category" -> {
-                if (value != null) gui.openCategoryMenu(player, value, 0);
+                if (value != null && !value.isEmpty() && !"none".equals(value)) {
+                    gui.openCategoryMenu(player, value, 0);
+                } else {
+                    gui.openMainMenu(player);
+                }
             }
             case "close" -> player.closeInventory();
             case "none" -> { /* informational item, do nothing */ }
@@ -203,6 +241,7 @@ public class CraftingListener implements Listener {
             case "blackmarket" -> gui.openBlackMarketMenu(player, page);
             case "favorites" -> gui.openFavoritesMenu(player, page);
             case "search" -> gui.openSearchPage(player, page);
+            case "queue" -> gui.openQueueMenu(player, page);
             default -> { /* unknown menu type, ignore */ }
         }
     }
@@ -218,7 +257,7 @@ public class CraftingListener implements Listener {
         List<PlayerGUIState.FilterMode> availableModes = new ArrayList<>();
         for (String s : plugin.getConfig().getStringList("filters.modes")) {
             try {
-                availableModes.add(PlayerGUIState.FilterMode.valueOf(s.toUpperCase()));
+                availableModes.add(PlayerGUIState.FilterMode.valueOf(s.toLowerCase(Locale.ROOT).toUpperCase(Locale.ROOT)));
             } catch (IllegalArgumentException ignored) {
             }
         }
@@ -242,7 +281,7 @@ public class CraftingListener implements Listener {
         List<PlayerGUIState.SortMode> availableModes = new ArrayList<>();
         for (String s : plugin.getConfig().getStringList("sort.modes")) {
             try {
-                availableModes.add(PlayerGUIState.SortMode.valueOf(s.toUpperCase()));
+                availableModes.add(PlayerGUIState.SortMode.valueOf(s.toLowerCase(Locale.ROOT).toUpperCase(Locale.ROOT)));
             } catch (IllegalArgumentException ignored) {
             }
         }
@@ -257,6 +296,63 @@ public class CraftingListener implements Listener {
         }
     }
 
+    /** Handle clicks inside the F2 crafting table GUI. */
+    private void handleTableClick(InventoryClickEvent event, Inventory topInv) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            event.setCancelled(true);
+            return;
+        }
+        CraftingTableManager table = gui.getTableManager();
+        if (table == null) {
+            event.setCancelled(true);
+            return;
+        }
+        Inventory clicked = event.getClickedInventory();
+        if (clicked == null) {
+            event.setCancelled(true);
+            return;
+        }
+        if (clicked.equals(topInv)) {
+            int rawSlot = event.getRawSlot();
+            for (int gridSlot : table.getGridSlots()) {
+                if (gridSlot == rawSlot) {
+                    // Grid slots behave like normal inventory slots so items
+                    // can be placed/picked up. Shift-click is blocked so items
+                    // never land in border/button slots.
+                    event.setCancelled(event.isShiftClick());
+                    return;
+                }
+            }
+            event.setCancelled(true);
+            ItemStack clickedItem = event.getCurrentItem();
+            if (clickedItem == null || !clickedItem.hasItemMeta()) return;
+            ItemMeta meta = clickedItem.getItemMeta();
+            if (meta == null) return;
+            String action = meta.getPersistentDataContainer().get(actionKey, PersistentDataType.STRING);
+            if (action == null) return;
+            switch (action) {
+                case "table_craft" -> gui.handleTableCraft(player, topInv);
+                case "close" -> player.closeInventory();
+                default -> { /* informational slot */ }
+            }
+            return;
+        }
+        // Player inventory clicks: allow normal item movement; block shift-click
+        // so ingredients are placed manually into the grid.
+        event.setCancelled(event.isShiftClick());
+    }
+
+    /** Return leftover crafting-table grid items when the GUI closes. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onClose(InventoryCloseEvent event) {
+        Inventory top = event.getView().getTopInventory();
+        if (top.getHolder() instanceof CraftingGUIHolder holder
+                && holder.getScreenType() == CraftingGUIHolder.ScreenType.TABLE
+                && event.getPlayer() instanceof Player player) {
+            gui.returnTableItems(player, top);
+        }
+    }
+
     @EventHandler
     public void onDrag(InventoryDragEvent event) {
         Inventory topInv = event.getView().getTopInventory();
@@ -267,25 +363,30 @@ public class CraftingListener implements Listener {
     }
 
     /**
-     * Faz 0.4.0: Capture chat messages when a player is in search input mode.
-     * The first message they type becomes the search query.
+     * Capture chat messages when a player is in search input mode.
+     * The first message they type becomes the search query. Uses Paper's
+     * AsyncChatEvent (the legacy AsyncPlayerChatEvent is deprecated and not
+     * guaranteed to fire on modern Paper versions).
      */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
-    public void onChat(AsyncPlayerChatEvent event) {
+    public void onChat(AsyncChatEvent event) {
         Player player = event.getPlayer();
-        if (!gui.getPlayerState().isPendingSearch(player.getUniqueId())) {
+        PlayerGUIState state = gui.getPlayerState();
+        if (!state.isPendingSearch(player.getUniqueId())) {
             return;
         }
 
         // Cancel the chat message — we don't want it to broadcast
         event.setCancelled(true);
 
-        String message = event.getMessage().trim();
-        gui.getPlayerState().clearSearchInput(player.getUniqueId());
+        String message = PlainTextComponentSerializer.plainText()
+                .serialize(event.message()).trim();
+        // Read category before clearing the pending state.
+        String category = state.getPendingSearchCategory(player.getUniqueId());
+        state.clearSearchInput(player.getUniqueId());
 
         // Handle cancel
         if ("cancel".equalsIgnoreCase(message)) {
-            // Run sync — close inventory is a sync op
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (player.isOnline()) {
                     player.sendMessage(messages.getMessage("search-cancelled", true));
@@ -296,14 +397,9 @@ public class CraftingListener implements Listener {
         }
 
         // Perform the search (sync — opens inventory)
-        final String query = message;
-        // We need to know the category — store it alongside the pending state.
-        // For simplicity, search across ALL categories when triggered via chat.
-        // The category-scoped search button stores the category in the value
-        // key, but we don't have access to it here. So we pass null (all).
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (player.isOnline()) {
-                gui.performSearch(player, query, null);
+                gui.performSearch(player, message, category);
             }
         });
     }
@@ -315,6 +411,7 @@ public class CraftingListener implements Listener {
      */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onRecipeBookUse(PlayerInteractEvent event) {
+        RecipeManager recipeManager = plugin.getRecipeManager();
         if (recipeManager == null || !recipeManager.isEnabled()) return;
         if (event.getHand() == null) return;
         if (!event.getAction().isRightClick()) return;
@@ -331,6 +428,18 @@ public class CraftingListener implements Listener {
         event.setCancelled(true);
 
         // Handle the book use (teaches recipe + consumes book)
+        int before = item.getAmount();
         recipeManager.handleBookUse(player, item);
+        // handleBookUse mutates the passed ItemStack; write the result back
+        // explicitly so the consumed book is guaranteed to disappear from the
+        // hand regardless of whether the event gave us a live inventory stack.
+        if (item.getAmount() != before) {
+            ItemStack updated = item.getAmount() > 0 ? item : null;
+            if (event.getHand() == EquipmentSlot.HAND) {
+                player.getInventory().setItemInMainHand(updated);
+            } else {
+                player.getInventory().setItemInOffHand(updated);
+            }
+        }
     }
 }

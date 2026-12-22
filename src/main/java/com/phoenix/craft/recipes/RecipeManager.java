@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -68,7 +69,7 @@ public class RecipeManager {
         this.plugin = plugin;
         this.fishApi = fishApi;
         this.messages = messages;
-        this.enabledAtBoot = plugin.getConfig().getBoolean("recipe-sharing.enabled", false);
+        this.enabledAtBoot = com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "recipe-sharing");
         this.requireLearningAtBoot = plugin.getConfig().getBoolean("recipe-sharing.require-learning", false);
         this.bookKey = new NamespacedKey(plugin, BOOK_RECIPE_KEY);
 
@@ -83,7 +84,8 @@ public class RecipeManager {
 
     /** Live config read — picks up /pcraft reload changes immediately. */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("recipe-sharing.enabled", false);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "recipe-sharing")
+                && plugin.getConfig().getBoolean("recipe-sharing.enabled", false);
     }
 
     /** Live config read — picks up /pcraft reload changes immediately. */
@@ -122,7 +124,6 @@ public class RecipeManager {
     }
 
     public synchronized void save() {
-        if (!isEnabled()) return;
         if (!dirty) return;
 
         File file = getLearnedFile();
@@ -154,7 +155,7 @@ public class RecipeManager {
     public boolean hasLearned(UUID uuid, String recipeId) {
         if (!isEnabled()) return true;
         Set<String> set = learned.get(uuid);
-        return set != null && set.contains(recipeId.toLowerCase());
+        return set != null && set.contains(recipeId.toLowerCase(Locale.ROOT));
     }
 
     /**
@@ -190,8 +191,8 @@ public class RecipeManager {
      * Teach a recipe to a player. Returns false if already learned.
      */
     public boolean learnRecipe(UUID uuid, String recipeId) {
-        if (!isEnabled()) return false;
-        recipeId = recipeId.toLowerCase();
+        if (!isEnabled() || recipeId == null) return false;
+        recipeId = recipeId.toLowerCase(Locale.ROOT);
 
         Set<String> set = learned.computeIfAbsent(uuid, k -> new HashSet<>());
         if (set.contains(recipeId)) {
@@ -222,7 +223,7 @@ public class RecipeManager {
     public boolean forgetPlayerRecipe(UUID uuid, String recipeId) {
         if (!isEnabled()) return false;
         if (recipeId == null) return false;
-        recipeId = recipeId.toLowerCase();
+        recipeId = recipeId.toLowerCase(Locale.ROOT);
 
         Set<String> set = learned.get(uuid);
         if (set == null || !set.remove(recipeId)) {
@@ -295,7 +296,7 @@ public class RecipeManager {
         if (recipe == null) return null;
 
         String matName = plugin.getConfig().getString("recipe-sharing.book.material", "WRITTEN_BOOK");
-        Material mat = Material.matchMaterial(matName.toUpperCase());
+        Material mat = Material.matchMaterial(matName.toUpperCase(Locale.ROOT));
         if (mat == null) mat = Material.WRITTEN_BOOK;
 
         ItemStack book = new ItemStack(mat);
@@ -332,7 +333,7 @@ public class RecipeManager {
         }
 
         // PDC key — store recipe ID
-        meta.getPersistentDataContainer().set(bookKey, PersistentDataType.STRING, recipeId.toLowerCase());
+        meta.getPersistentDataContainer().set(bookKey, PersistentDataType.STRING, recipeId.toLowerCase(Locale.ROOT));
 
         book.setItemMeta(meta);
         return book;
@@ -370,10 +371,13 @@ public class RecipeManager {
             return;
         }
 
+        // Only consume the book if it actually teaches a new recipe; using a
+        // book for an already-learned recipe must not waste the item.
+        boolean alreadyLearned = hasLearned(player.getUniqueId(), recipeId);
         learnRecipeAndNotify(player, recipeId);
-
-        // Consume the book item
-        book.setAmount(book.getAmount() - 1);
+        if (!alreadyLearned && book.getAmount() > 0) {
+            book.setAmount(book.getAmount() - 1);
+        }
     }
 
     // =====================================================================
@@ -389,7 +393,7 @@ public class RecipeManager {
                 return MiniMessage.miniMessage().serialize(m.displayName());
             }
         }
-        return item.getType().name().replace("_", " ").toLowerCase();
+        return item.getType().name().replace("_", " ").toLowerCase(Locale.ROOT);
     }
 
     private String replacePlaceholders(String message, Map<String, String> placeholders) {

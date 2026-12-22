@@ -38,13 +38,14 @@ public class RentalManager {
     private final Map<UUID, RentalOffer> offers = new ConcurrentHashMap<>();
     private final Map<UUID, List<Rental>> rentals = new ConcurrentHashMap<>();
     private volatile boolean dirty = false;
+    private org.bukkit.scheduler.BukkitTask expiryTask;
 
     public RentalManager(PhoenixCraft plugin, PhoenixFishAPI fishApi,
                           MessageManager messages) {
         this.plugin = plugin;
         this.fishApi = fishApi;
         this.messages = messages;
-        this.enabledAtBoot = plugin.getConfig().getBoolean("recipe-rental.enabled", false);
+        this.enabledAtBoot = com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "recipe-rental");
 
         if (enabledAtBoot) {
             load();
@@ -59,7 +60,8 @@ public class RentalManager {
 
     /** Live config read — picks up /pcraft reload changes immediately. */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("recipe-rental.enabled", false);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "recipe-rental")
+                && plugin.getConfig().getBoolean("recipe-rental.enabled", false);
     }
 
     public static class RentalOffer {
@@ -126,14 +128,16 @@ public class RentalManager {
                     UUID offerId = UUID.fromString(idStr);
                     ConfigurationSection sec = offersSec.getConfigurationSection(idStr);
                     if (sec == null) continue;
+                    String ownerStr = sec.getString("owner-uuid");
+                    if (ownerStr == null || ownerStr.isBlank()) continue;
                     offers.put(offerId, new RentalOffer(
                             offerId,
-                            UUID.fromString(sec.getString("owner-uuid")),
+                            UUID.fromString(ownerStr),
                             sec.getString("owner-name", "???"),
                             sec.getString("recipe-id", ""),
                             sec.getDouble("price", 0),
                             sec.getInt("duration-minutes", 60)));
-                } catch (IllegalArgumentException ignored) {
+                } catch (Exception ignored) {
                 }
             }
         }
@@ -146,9 +150,13 @@ public class RentalManager {
                     List<Rental> list = new ArrayList<>();
                     for (Map<?, ?> entry : rentalsSec.getMapList(uuidStr)) {
                         try {
+                            String ownerStr = (String) entry.get("owner-uuid");
+                            if (ownerStr == null || ownerStr.isBlank()) continue;
+                            String rid = (String) entry.get("recipe-id");
+                            if (rid == null) continue;
                             Rental r = new Rental(
-                                    (String) entry.get("recipe-id"),
-                                    UUID.fromString((String) entry.get("owner-uuid")),
+                                    rid,
+                                    UUID.fromString(ownerStr),
                                     (String) entry.get("owner-name"),
                                     ((Number) entry.get("price-paid")).doubleValue(),
                                     ((Number) entry.get("expires-at")).longValue());
@@ -164,7 +172,7 @@ public class RentalManager {
     }
 
     public synchronized void save() {
-        if (!isEnabled() || !dirty) return;
+        if (!dirty) return;
         File file = getFile();
         FileConfiguration cfg = new YamlConfiguration();
 
@@ -200,6 +208,10 @@ public class RentalManager {
     }
 
     public void shutdown() {
+        if (expiryTask != null) {
+            expiryTask.cancel();
+            expiryTask = null;
+        }
         save();
     }
 
@@ -231,7 +243,7 @@ public class RentalManager {
 
         UUID offerId = UUID.randomUUID();
         offers.put(offerId, new RentalOffer(offerId, owner.getUniqueId(),
-                owner.getName(), recipeId.toLowerCase(), price, durationMinutes));
+                owner.getName(), recipeId.toLowerCase(Locale.ROOT), price, durationMinutes));
         dirty = true;
         save();
         return null;
@@ -256,12 +268,17 @@ public class RentalManager {
         if (maxRentals > 0 && getActiveRentals(renter.getUniqueId()).size() >= maxRentals)
             return "rental-accept-too-many";
 
-        fishApi.withdrawPlayer(renter.getUniqueId(), found.price);
+        if (!fishApi.withdrawPlayer(renter.getUniqueId(), found.price)) {
+            return "rental-accept-insufficient-funds";
+        }
 
         double feePct = plugin.getConfig().getDouble("recipe-rental.transaction-fee-percent", 0);
         double payout = found.price;
         if (feePct > 0) payout = found.price * (1 - feePct / 100.0);
-        if (payout > 0) fishApi.depositPlayer(found.ownerUuid, payout);
+        if (payout > 0 && !fishApi.depositPlayer(found.ownerUuid, payout)) {
+            plugin.getLogger().warning("Rental payout failed for owner " + found.ownerUuid
+                    + " (amount=" + payout + ").");
+        }
 
         long expiresAt = System.currentTimeMillis() + (found.durationMinutes * 60_000L);
         rentals.computeIfAbsent(renter.getUniqueId(), k -> new ArrayList<>())
@@ -277,7 +294,7 @@ public class RentalManager {
             Map<String, String> ph = new HashMap<>();
             ph.put("%player%", renter.getName());
             ph.put("%recipe%", found.recipeId);
-            ph.put("%price%", String.format("%.2f", found.price));
+            ph.put("%price%", String.format(Locale.US, "%.2f", found.price));
             ownerOnline.sendMessage(messages.getMessage("rental-accept-owner-notify", true, ph));
         }
 
@@ -329,10 +346,11 @@ public class RentalManager {
     // =====================================================================
 
     private void startExpiryChecker() {
-        Bukkit.getScheduler().runTaskTimer(plugin, this::checkExpiry, 600L, 600L);
+        expiryTask = Bukkit.getScheduler().runTaskTimer(plugin, this::checkExpiry, 600L, 600L);
     }
 
     private void checkExpiry() {
+        if (!isEnabled()) return;
         boolean changed = false;
         for (Map.Entry<UUID, List<Rental>> entry : rentals.entrySet()) {
             Iterator<Rental> it = entry.getValue().iterator();

@@ -3,12 +3,16 @@ package com.phoenix.craft.command;
 import com.phoenix.craft.PhoenixCraft;
 import com.phoenix.craft.achievements.AchievementManager;
 import com.phoenix.craft.blackmarket.BlackMarketManager;
+import com.phoenix.craft.config.FeatureFlags;
+import com.phoenix.craft.coop.CoopManager;
 import com.phoenix.craft.economy.EconomyManager;
 import com.phoenix.craft.gui.CraftingGUIManager;
+import com.phoenix.craft.queue.CraftingQueueManager;
 import com.phoenix.craft.recipes.RecipeManager;
 import com.phoenix.craft.rental.RentalManager;
 import com.phoenix.craft.stats.StatsManager;
 import com.phoenix.craft.util.MessageManager;
+import com.phoenix.fish.api.CraftRecipe;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -19,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -44,17 +49,20 @@ public class CraftCommand implements CommandExecutor {
     private final PhoenixCraft plugin;
     private final CraftingGUIManager gui;
     private final MessageManager messages;
-    private final StatsManager statsManager;
-    private final AchievementManager achievementManager;
-    private final EconomyManager economyManager;
-    private final RecipeManager recipeManager;
-    private final RentalManager rentalManager;
-    private final BlackMarketManager blackMarketManager;
+    private volatile StatsManager statsManager;
+    private volatile AchievementManager achievementManager;
+    private volatile EconomyManager economyManager;
+    private volatile RecipeManager recipeManager;
+    private volatile RentalManager rentalManager;
+    private volatile BlackMarketManager blackMarketManager;
+    private volatile CraftingQueueManager queueManager;
+    private volatile CoopManager coopManager;
 
     public CraftCommand(PhoenixCraft plugin, CraftingGUIManager gui, MessageManager messages,
                          StatsManager statsManager, AchievementManager achievementManager,
                          EconomyManager economyManager, RecipeManager recipeManager,
-                         RentalManager rentalManager, BlackMarketManager blackMarketManager) {
+                         RentalManager rentalManager, BlackMarketManager blackMarketManager,
+                         CraftingQueueManager queueManager, CoopManager coopManager) {
         this.plugin = plugin;
         this.gui = gui;
         this.messages = messages;
@@ -64,11 +72,31 @@ public class CraftCommand implements CommandExecutor {
         this.recipeManager = recipeManager;
         this.rentalManager = rentalManager;
         this.blackMarketManager = blackMarketManager;
+        this.queueManager = queueManager;
+        this.coopManager = coopManager;
+    }
+
+    /** Rebind manager references after a config reload. */
+    public void refreshManagers() {
+        this.statsManager = plugin.getStatsManager();
+        this.achievementManager = plugin.getAchievementManager();
+        this.economyManager = plugin.getEconomyManager();
+        this.recipeManager = plugin.getRecipeManager();
+        this.rentalManager = plugin.getRentalManager();
+        this.blackMarketManager = plugin.getBlackMarketManager();
+        this.queueManager = plugin.getQueueManager();
+        this.coopManager = plugin.getCoopManager();
     }
 
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command,
                              @NotNull String label, @NotNull String[] args) {
+        // /pcraft reload is console-friendly: handle it before the player-only guard.
+        if (args.length >= 1 && (args[0].equalsIgnoreCase("reload") || args[0].equalsIgnoreCase("rl"))) {
+            handleReload(sender);
+            return true;
+        }
+
         if (!(sender instanceof Player player)) {
             sender.sendMessage(messages.getMessage("command-player-only", false));
             return true;
@@ -84,7 +112,7 @@ public class CraftCommand implements CommandExecutor {
             return true;
         }
 
-        switch (args[0].toLowerCase()) {
+        switch (args[0].toLowerCase(Locale.ROOT)) {
             case "rods", "rod", "oltalar" -> gui.openCategoryMenu(player, "rod", 0);
             case "baits", "bait", "yemler" -> gui.openCategoryMenu(player, "bait", 0);
             case "stats", "stat", "istatistik" -> handleStats(player);
@@ -94,9 +122,11 @@ public class CraftCommand implements CommandExecutor {
             case "craftbook", "kitap" -> handleCraftBook(player, args);
             case "rent", "kiralık" -> handleRent(player, args);
             case "blackmarket", "karaborsa" -> handleBlackMarket(player, args);
+            case "table", "masa" -> gui.openCraftingTable(player);
+            case "queue", "kuyruk" -> handleQueue(player, args);
+            case "coop", "ortak" -> handleCoop(player, args);
             case "sell", "sat" -> handleSell(player, args);
             case "giverecipe", "givetarif" -> handleGiveRecipe(player, args);
-            case "reload", "rl" -> handleReload(player);
             case "help", "?" -> sendHelp(player);
             default -> player.sendMessage(messages.getMessage("command-unknown-subcommand", true));
         }
@@ -163,8 +193,13 @@ public class CraftCommand implements CommandExecutor {
             player.sendMessage(messages.getMessage("craftbook-usage", true));
             return;
         }
+        if (recipeManager == null) {
+            // Never consume materials when the book cannot be created.
+            player.sendMessage(messages.getMessage("recipe-sharing-disabled", true));
+            return;
+        }
 
-        String recipeId = args[1].toLowerCase();
+        String recipeId = args[1].toLowerCase(Locale.ROOT);
 
         // Check recipe exists in PhoenixFish
         if (plugin.getFishApi().getCraftingRecipe(recipeId) == null) {
@@ -219,7 +254,7 @@ public class CraftCommand implements CommandExecutor {
             int needed = matEntry.get("amount") instanceof Number
                     ? ((Number) matEntry.get("amount")).intValue() : 1;
 
-            org.bukkit.Material mat = org.bukkit.Material.matchMaterial(matName.toUpperCase());
+            org.bukkit.Material mat = org.bukkit.Material.matchMaterial(matName.toUpperCase(Locale.ROOT));
             if (mat == null) continue;
 
             int owned = 0;
@@ -241,7 +276,7 @@ public class CraftCommand implements CommandExecutor {
             int needed = matEntry.get("amount") instanceof Number
                     ? ((Number) matEntry.get("amount")).intValue() : 1;
 
-            org.bukkit.Material mat = org.bukkit.Material.matchMaterial(matName.toUpperCase());
+            org.bukkit.Material mat = org.bukkit.Material.matchMaterial(matName.toUpperCase(Locale.ROOT));
             if (mat == null) continue;
 
             int remaining = needed;
@@ -298,7 +333,7 @@ public class CraftCommand implements CommandExecutor {
             return;
         }
 
-        switch (args[1].toLowerCase()) {
+        switch (args[1].toLowerCase(Locale.ROOT)) {
             case "offer" -> handleRentOffer(player, args);
             case "accept" -> handleRentAccept(player, args);
             case "list" -> handleRentList(player);
@@ -313,7 +348,7 @@ public class CraftCommand implements CommandExecutor {
             return;
         }
 
-        String recipeId = args[2].toLowerCase();
+        String recipeId = args[2].toLowerCase(Locale.ROOT);
         double price;
         int minutes;
         try {
@@ -338,7 +373,7 @@ public class CraftCommand implements CommandExecutor {
         } else {
             Map<String, String> ph = new HashMap<>();
             ph.put("%recipe%", recipeId);
-            ph.put("%price%", String.format("%.2f", price));
+            ph.put("%price%", String.format(Locale.US, "%.2f", price));
             ph.put("%minutes%", String.valueOf(minutes));
             player.sendMessage(messages.getMessage("rental-offer-success", true, ph));
         }
@@ -351,32 +386,37 @@ public class CraftCommand implements CommandExecutor {
         }
 
         String ownerName = args[2];
-        String recipeId = args[3].toLowerCase();
+        String recipeId = args[3].toLowerCase(Locale.ROOT);
 
-        Player owner = Bukkit.getPlayerExact(ownerName);
-        if (owner == null) {
+        // Find the offer first — acceptOffer() removes it, so price/duration
+        // must be captured before the call (otherwise the success message
+        // showed literal %price% / %minutes%). Matching by owner name also
+        // lets offers from offline owners be accepted.
+        RentalManager.RentalOffer target = null;
+        for (var offer : rentalManager.getAllOffers()) {
+            if (offer.ownerName.equalsIgnoreCase(ownerName)
+                    && offer.recipeId.equalsIgnoreCase(recipeId)) {
+                target = offer;
+                break;
+            }
+        }
+        if (target == null) {
             Map<String, String> ph = new HashMap<>();
             ph.put("%player%", ownerName);
+            ph.put("%recipe%", recipeId);
             player.sendMessage(messages.getMessage("rental-accept-not-found", true, ph));
             return;
         }
 
-        String error = rentalManager.acceptOffer(player, owner.getUniqueId(), recipeId);
+        String error = rentalManager.acceptOffer(player, target.ownerUuid, recipeId);
         if (error != null) {
-            sendRentalError(player, error, recipeId, 0, 0);
+            sendRentalError(player, error, recipeId, target.price, target.durationMinutes);
         } else {
             Map<String, String> ph = new HashMap<>();
             ph.put("%recipe%", recipeId);
-            ph.put("%owner%", ownerName);
-            // Find the offer to get price and duration
-            for (var offer : rentalManager.getAllOffers()) {
-                if (offer.ownerUuid.equals(owner.getUniqueId())
-                        && offer.recipeId.equalsIgnoreCase(recipeId)) {
-                    ph.put("%price%", String.format("%.2f", offer.price));
-                    ph.put("%minutes%", String.valueOf(offer.durationMinutes));
-                    break;
-                }
-            }
+            ph.put("%owner%", target.ownerName);
+            ph.put("%price%", String.format(Locale.US, "%.2f", target.price));
+            ph.put("%minutes%", String.valueOf(target.durationMinutes));
             player.sendMessage(messages.getMessage("rental-accept-success", true, ph));
         }
     }
@@ -393,7 +433,7 @@ public class CraftCommand implements CommandExecutor {
             Map<String, String> ph = new HashMap<>();
             ph.put("%player%", offer.ownerName);
             ph.put("%recipe%", offer.recipeId);
-            ph.put("%price%", String.format("%.2f", offer.price));
+            ph.put("%price%", String.format(Locale.US, "%.2f", offer.price));
             ph.put("%minutes%", String.valueOf(offer.durationMinutes));
             player.sendMessage(messages.getMessage("rental-list-line", false, ph));
         }
@@ -405,7 +445,7 @@ public class CraftCommand implements CommandExecutor {
             return;
         }
 
-        String recipeId = args[2].toLowerCase();
+        String recipeId = args[2].toLowerCase(Locale.ROOT);
         String error = rentalManager.cancelOffer(player, recipeId);
         if (error != null) {
             sendRentalError(player, error, recipeId, 0, 0);
@@ -420,23 +460,23 @@ public class CraftCommand implements CommandExecutor {
                                    String recipe, double price, int minutes) {
         Map<String, String> ph = new HashMap<>();
         ph.put("%recipe%", recipe);
-        ph.put("%price%", String.format("%.2f", price));
+        ph.put("%price%", String.format(Locale.US, "%.2f", price));
         ph.put("%minutes%", String.valueOf(minutes));
         ph.put("%player%", player.getName());
-        ph.put("%balance%", String.format("%.2f", plugin.getFishApi().getBalance(player.getUniqueId())));
+        ph.put("%balance%", String.format(Locale.US, "%.2f", plugin.getFishApi().getBalance(player.getUniqueId())));
 
         // Set %min% and %max% based on error type
         if (errorKey.contains("duration")) {
             ph.put("%min%", String.valueOf(plugin.getConfig().getInt("recipe-rental.min-duration-minutes", 5)));
             ph.put("%max%", String.valueOf(plugin.getConfig().getInt("recipe-rental.max-duration-minutes", 60)));
         } else if (errorKey.contains("price")) {
-            ph.put("%min%", String.format("%.2f", plugin.getConfig().getDouble("recipe-rental.min-price", 10)));
+            ph.put("%min%", String.format(Locale.US, "%.2f", plugin.getConfig().getDouble("recipe-rental.min-price", 10)));
             double maxP = plugin.getConfig().getDouble("recipe-rental.max-price", 0);
-            ph.put("%max%", maxP > 0 ? String.format("%.2f", maxP) : "∞");
-        } else if (errorKey.contains("too-many")) {
-            ph.put("%max%", String.valueOf(plugin.getConfig().getInt("recipe-rental.max-offers-per-player", 10)));
+            ph.put("%max%", maxP > 0 ? String.format(Locale.US, "%.2f", maxP) : "∞");
         } else if (errorKey.contains("accept-too-many")) {
             ph.put("%max%", String.valueOf(plugin.getConfig().getInt("recipe-rental.max-active-rentals-per-player", 5)));
+        } else if (errorKey.contains("too-many")) {
+            ph.put("%max%", String.valueOf(plugin.getConfig().getInt("recipe-rental.max-offers-per-player", 10)));
         }
 
         player.sendMessage(messages.getMessage(errorKey, true, ph));
@@ -480,8 +520,9 @@ public class CraftCommand implements CommandExecutor {
 
         var fishApi = plugin.getFishApi();
         var allRecipes = fishApi.getCraftingRecipes();
+        if (allRecipes == null) allRecipes = java.util.List.of();
 
-        switch (args[1].toLowerCase()) {
+        switch (args[1].toLowerCase(Locale.ROOT)) {
             case "all" -> {
                 double totalPrice = 0;
                 int totalSold = 0;
@@ -494,6 +535,7 @@ public class CraftCommand implements CommandExecutor {
                     // Check if this item matches any recipe result
                     for (var recipe : allRecipes) {
                         var result = recipe.resultItem();
+                        if (result == null) continue;
                         if (item.getType() == result.getType()
                                 && getCmd(item) == getCmd(result)) {
                             // Calculate price: use a base price formula
@@ -517,7 +559,7 @@ public class CraftCommand implements CommandExecutor {
 
                 Map<String, String> ph = new HashMap<>();
                 ph.put("%count%", String.valueOf(totalSold));
-                ph.put("%price%", String.format("%.2f", totalPrice));
+                ph.put("%price%", String.format(Locale.US, "%.2f", totalPrice));
                 player.sendMessage(messages.getMessage("sell-success", true, ph));
             }
             case "hand" -> {
@@ -530,6 +572,7 @@ public class CraftCommand implements CommandExecutor {
                 // Find matching recipe
                 for (var recipe : allRecipes) {
                     var result = recipe.resultItem();
+                    if (result == null) continue;
                     if (item.getType() == result.getType()
                             && getCmd(item) == getCmd(result)) {
                         double price = recipe.xpReward() * 2.0 * item.getAmount();
@@ -539,7 +582,7 @@ public class CraftCommand implements CommandExecutor {
 
                         Map<String, String> ph = new HashMap<>();
                         ph.put("%count%", String.valueOf(amount));
-                        ph.put("%price%", String.format("%.2f", price));
+                        ph.put("%price%", String.format(Locale.US, "%.2f", price));
                         player.sendMessage(messages.getMessage("sell-success", true, ph));
                         return;
                     }
@@ -580,7 +623,7 @@ public class CraftCommand implements CommandExecutor {
         }
 
         String targetName = args[1];
-        String recipeId = args[2].toLowerCase();
+        String recipeId = args[2].toLowerCase(Locale.ROOT);
 
         Player target = Bukkit.getPlayerExact(targetName);
         if (target == null) {
@@ -597,19 +640,22 @@ public class CraftCommand implements CommandExecutor {
             return;
         }
 
+        if (recipeManager == null) {
+            player.sendMessage(messages.getMessage("recipe-sharing-disabled", true));
+            return;
+        }
+
         // If recipe-sharing is enabled, learn the recipe directly
-        if (recipeManager != null && recipeManager.isEnabled()) {
+        if (recipeManager.isEnabled()) {
             recipeManager.learnRecipe(target.getUniqueId(), recipeId);
         }
 
-        // Also give a recipe book item (works whether recipe-sharing is on or off)
-        if (recipeManager != null) {
-            ItemStack book = recipeManager.createRecipeBook(recipeId);
-            if (book != null) {
-                Map<Integer, ItemStack> overflow = target.getInventory().addItem(book);
-                for (ItemStack leftover : overflow.values()) {
-                    target.getWorld().dropItemNaturally(target.getLocation(), leftover);
-                }
+        // Also give a recipe book item
+        ItemStack book = recipeManager.createRecipeBook(recipeId);
+        if (book != null) {
+            Map<Integer, ItemStack> overflow = target.getInventory().addItem(book);
+            for (ItemStack leftover : overflow.values()) {
+                target.getWorld().dropItemNaturally(target.getLocation(), leftover);
             }
         }
 
@@ -619,43 +665,199 @@ public class CraftCommand implements CommandExecutor {
         player.sendMessage(messages.getMessage("giverecipe-success", true, ph));
     }
 
-    private void handleReload(Player player) {
-        if (!player.hasPermission("phoenixcraft.admin")) {
-            player.sendMessage(messages.getMessage("reload-no-permission", true));
+    private void handleReload(CommandSender sender) {
+        if (!sender.hasPermission("phoenixcraft.admin")) {
+            sender.sendMessage(messages.getMessage("reload-no-permission", true));
             return;
         }
 
         if (plugin.getFishApi() == null) {
-            player.sendMessage(messages.getMessage("reload-no-phoenixfish", true));
+            sender.sendMessage(messages.getMessage("reload-no-phoenixfish", true));
             return;
         }
 
-        player.sendMessage(messages.getMessage("reload-started", true));
+        sender.sendMessage(messages.getMessage("reload-started", true));
         try {
             plugin.reloadCraftConfig();
         } catch (Exception e) {
             plugin.getLogger().severe("PhoenixCraft config reload failed: " + e.getMessage());
-            player.sendMessage(messages.getMessage("reload-failed", true));
+            sender.sendMessage(messages.getMessage("reload-failed", true));
             return;
         }
-        player.sendMessage(messages.getMessage("reload-success", true));
+        sender.sendMessage(messages.getMessage("reload-success", true));
 
-        player.sendMessage(messages.getMessage("reload-phoenixfish-started", true));
+        sender.sendMessage(messages.getMessage("reload-phoenixfish-started", true));
         Bukkit.getScheduler().runTask(plugin, () -> {
             try {
-                boolean success = Bukkit.dispatchCommand(
-                        Bukkit.getConsoleSender(), "phoenixfish reload");
-
-                if (success) {
-                    player.sendMessage(messages.getMessage("reload-phoenixfish-success", true));
+                // PhoenixFish's /phoenixfish reload requires a player sender, so dispatching
+                // it as the console silently fails while still returning true. Run it as the
+                // requesting player when possible so PhoenixFish actually reloads.
+                boolean success;
+                if (sender instanceof Player player) {
+                    if (!player.hasPermission("phoenixfish.admin")) {
+                        sender.sendMessage(messages.getMessage("reload-phoenixfish-failed", true));
+                        return;
+                    }
+                    success = player.performCommand("phoenixfish reload");
                 } else {
-                    player.sendMessage(messages.getMessage("reload-phoenixfish-failed", true));
+                    success = Bukkit.dispatchCommand(sender, "phoenixfish reload");
                 }
+                sender.sendMessage(messages.getMessage(
+                        success ? "reload-phoenixfish-success" : "reload-phoenixfish-failed", true));
             } catch (Exception e) {
                 plugin.getLogger().severe("PhoenixFish reload dispatch failed: " + e.getMessage());
-                player.sendMessage(messages.getMessage("reload-phoenixfish-failed", true));
+                sender.sendMessage(messages.getMessage("reload-phoenixfish-failed", true));
             }
         });
+    }
+
+    private void handleQueue(Player player, String[] args) {
+        if (queueManager == null || !queueManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("queue-disabled", true));
+            return;
+        }
+        if (args.length < 2) {
+            gui.openQueueMenu(player);
+            return;
+        }
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "add", "ekle" -> {
+                if (args.length < 3) {
+                    player.sendMessage(messages.getMessage("queue-usage", true));
+                    return;
+                }
+                int count = 1;
+                if (args.length >= 4) {
+                    try {
+                        count = Math.max(1, Integer.parseInt(args[3]));
+                    } catch (NumberFormatException e) {
+                        player.sendMessage(messages.getMessage("queue-usage", true));
+                        return;
+                    }
+                }
+                gui.handleQueueAdd(player, args[2].toLowerCase(Locale.ROOT), count);
+            }
+            case "cancel", "iptal" -> {
+                int removed = queueManager.cancelAll(player.getUniqueId());
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%count%", String.valueOf(removed));
+                player.sendMessage(messages.getMessage("queue-cancelled", true, ph));
+            }
+            default -> player.sendMessage(messages.getMessage("queue-usage", true));
+        }
+    }
+
+    private void handleCoop(Player player, String[] args) {
+        if (coopManager == null || !FeatureFlags.isEnabled(plugin, "crafting-coop")) {
+            player.sendMessage(messages.getMessage("coop-disabled", true));
+            return;
+        }
+        if (args.length < 2) {
+            player.sendMessage(messages.getMessage("coop-usage", true));
+            return;
+        }
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "host", "kur" -> {
+                if (args.length < 3) {
+                    player.sendMessage(messages.getMessage("coop-usage-host", true));
+                    return;
+                }
+                String recipeId = args[2].toLowerCase(Locale.ROOT);
+                if (plugin.getFishApi() == null
+                        || plugin.getFishApi().getCraftingRecipe(recipeId) == null) {
+                    player.sendMessage(messages.getMessage("coop-recipe-unknown", true));
+                    return;
+                }
+                String err = coopManager.hostSession(player, recipeId);
+                if (err != null) {
+                    player.sendMessage(messages.getMessage(err, true));
+                    return;
+                }
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%recipe%", recipeId);
+                player.sendMessage(messages.getMessage("coop-host-success", true, ph));
+            }
+            case "join", "katil" -> {
+                if (args.length < 3) {
+                    player.sendMessage(messages.getMessage("coop-usage-join", true));
+                    return;
+                }
+                Player host = Bukkit.getPlayerExact(args[2]);
+                if (host == null) {
+                    player.sendMessage(messages.getMessage("coop-not-found", true));
+                    return;
+                }
+                String err = coopManager.joinSession(player, host.getUniqueId());
+                if (err != null) {
+                    player.sendMessage(messages.getMessage(err, true));
+                    return;
+                }
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%host%", host.getName());
+                player.sendMessage(messages.getMessage("coop-join-success", true, ph));
+            }
+            case "contribute", "katki" -> {
+                if (args.length < 3) {
+                    player.sendMessage(messages.getMessage("coop-usage-contribute", true));
+                    return;
+                }
+                int slot;
+                try {
+                    slot = Integer.parseInt(args[2]);
+                } catch (NumberFormatException e) {
+                    player.sendMessage(messages.getMessage("coop-usage-contribute", true));
+                    return;
+                }
+                if (slot < 0 || slot > 35) {
+                    player.sendMessage(messages.getMessage("coop-invalid-item", true));
+                    return;
+                }
+                ItemStack item = player.getInventory().getItem(slot);
+                if (item == null || item.getType().isAir()) {
+                    player.sendMessage(messages.getMessage("coop-invalid-item", true));
+                    return;
+                }
+                String itemName = item.getType().name().replace('_', ' ').toLowerCase(Locale.ROOT);
+                String err = coopManager.contribute(player, slot, item);
+                if (err != null) {
+                    player.sendMessage(messages.getMessage(err, true));
+                    return;
+                }
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%item%", itemName);
+                player.sendMessage(messages.getMessage("coop-contribute-success", true, ph));
+            }
+            case "craft", "uret" -> {
+                String err = coopManager.craftSession(player);
+                if (err != null) {
+                    player.sendMessage(messages.getMessage(err, true));
+                    return;
+                }
+                player.sendMessage(messages.getMessage("coop-craft-success", true));
+            }
+            case "cancel", "iptal" -> {
+                var session = coopManager.findSessionByPlayer(player.getUniqueId());
+                if (session == null) {
+                    player.sendMessage(messages.getMessage("coop-not-in-session", true));
+                    return;
+                }
+                if (!session.hostUuid.equals(player.getUniqueId())) {
+                    player.sendMessage(messages.getMessage("coop-not-host", true));
+                    return;
+                }
+                coopManager.cancelSession(player);
+                player.sendMessage(messages.getMessage("coop-leave-success", true));
+            }
+            case "leave", "ayril" -> {
+                if (coopManager.findSessionByPlayer(player.getUniqueId()) == null) {
+                    player.sendMessage(messages.getMessage("coop-not-in-session", true));
+                    return;
+                }
+                coopManager.removePlayer(player.getUniqueId());
+                player.sendMessage(messages.getMessage("coop-leave-success", true));
+            }
+            default -> player.sendMessage(messages.getMessage("coop-usage", true));
+        }
     }
 
     private void sendHelp(Player player) {
@@ -678,11 +880,20 @@ public class CraftCommand implements CommandExecutor {
         if (plugin.getConfig().getBoolean("recipe-book-crafting.enabled", false)) {
             player.sendMessage(messages.getMessage("command-help-craftbook", false));
         }
-        if (plugin.getConfig().getBoolean("recipe-rental.enabled", false)) {
+        if (rentalManager != null && rentalManager.isEnabled()) {
             player.sendMessage(messages.getMessage("command-help-rent", false));
         }
         if (blackMarketManager != null && blackMarketManager.isEnabled()) {
             player.sendMessage(messages.getMessage("command-help-blackmarket", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "crafting-table")) {
+            player.sendMessage(messages.getMessage("command-help-table", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "crafting-queue")) {
+            player.sendMessage(messages.getMessage("command-help-queue", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "crafting-coop")) {
+            player.sendMessage(messages.getMessage("command-help-coop", false));
         }
         player.sendMessage(messages.getMessage("command-help-sell", false));
         if (player.hasPermission("phoenixcraft.admin")) {

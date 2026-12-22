@@ -16,6 +16,7 @@ import org.bukkit.inventory.ItemStack;
 import java.io.File;
 import java.io.IOException;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -47,7 +48,7 @@ public class DiscoveryManager {
     public DiscoveryManager(PhoenixCraft plugin, MessageManager messages) {
         this.plugin = plugin;
         this.messages = messages;
-        this.enabledAtBoot = plugin.getConfig().getBoolean("discovery.enabled", true);
+        this.enabledAtBoot = com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "discovery");
 
         if (enabledAtBoot) {
             load();
@@ -60,7 +61,8 @@ public class DiscoveryManager {
 
     /** Live config read — picks up /pcraft reload changes immediately. */
     public boolean isEnabled() {
-        return plugin.getConfig().getBoolean("discovery.enabled", true);
+        return com.phoenix.craft.config.FeatureFlags.isEnabled(plugin, "discovery")
+                && plugin.getConfig().getBoolean("discovery.enabled", true);
     }
 
     private File getFile() {
@@ -83,7 +85,7 @@ public class DiscoveryManager {
     }
 
     public synchronized void save() {
-        if (!isEnabled() || !dirty) return;
+        if (!dirty) return;
         File file = getFile();
         FileConfiguration cfg = new YamlConfiguration();
         for (Map.Entry<UUID, Set<String>> entry : discovered.entrySet()) {
@@ -105,7 +107,7 @@ public class DiscoveryManager {
     public boolean hasDiscovered(UUID uuid, String recipeId) {
         if (!isEnabled()) return true;
         Set<String> set = discovered.get(uuid);
-        return set != null && set.contains(recipeId.toLowerCase());
+        return set != null && set.contains(recipeId.toLowerCase(Locale.ROOT));
     }
 
     public int getDiscoveredCount(UUID uuid) {
@@ -123,7 +125,7 @@ public class DiscoveryManager {
     public int checkDiscovery(Player player, CraftRecipe recipe, int craftedCount) {
         if (!isEnabled()) return 0;
         UUID uuid = player.getUniqueId();
-        String recipeId = recipe.id().toLowerCase();
+        String recipeId = recipe.id().toLowerCase(Locale.ROOT);
         if (hasDiscovered(uuid, recipeId)) return 0;
 
         Set<String> set = discovered.computeIfAbsent(uuid, k -> new HashSet<>());
@@ -192,7 +194,7 @@ public class DiscoveryManager {
             String soundName = plugin.getConfig().getString("discovery.discovery-sound",
                     "UI_TOAST_CHALLENGE_COMPLETE");
             try {
-                Sound sound = Sound.valueOf(soundName.toUpperCase());
+                Sound sound = Sound.valueOf(soundName.toUpperCase(Locale.ROOT));
                 player.playSound(player, sound, 0.7f, 1.0f);
             } catch (IllegalArgumentException ignored) {
             }

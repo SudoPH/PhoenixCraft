@@ -14,6 +14,7 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -55,8 +56,8 @@ public class CraftingTableManager {
     public void openTable(Player player) {
         Inventory inv = Bukkit.createInventory(
                 new com.phoenix.craft.gui.CraftingGUIHolder(
-                        com.phoenix.craft.gui.CraftingGUIHolder.ScreenType.DETAIL,
-                        "table", 0, "table"),
+                        com.phoenix.craft.gui.CraftingGUIHolder.ScreenType.TABLE,
+                        "table", 0, null),
                 54,
                 plugin.getMessageManager().getMessage("crafting-table-title"));
 
@@ -121,23 +122,25 @@ public class CraftingTableManager {
         if (all == null) return null;
 
         // Collect grid contents (materials + amounts).
-        Map<Material, Integer> gridMats = new HashMap<>();
+        List<ItemStack> gridItems = new java.util.ArrayList<>();
         for (int slot : GRID_SLOTS) {
             ItemStack is = inv.getItem(slot);
             if (is == null || is.getType().isAir()) continue;
-            gridMats.merge(is.getType(), is.getAmount(), Integer::sum);
+            gridItems.add(is);
         }
-        if (gridMats.isEmpty()) return null;
+        if (gridItems.isEmpty()) return null;
 
         // Find a recipe whose ingredients are all present in the grid with
-        // sufficient amounts. (Order-independent matching.)
+        // sufficient amounts (matching type + custom-model-data).
         for (CraftRecipe r : all) {
             if (r.ingredients() == null || r.ingredients().isEmpty()) continue;
             boolean matched = true;
             for (CraftRecipe.Ingredient ing : r.ingredients()) {
-                // v1.1.2 — NPE guard: null ingredient entry or null item.
                 if (ing == null || ing.item() == null) { matched = false; break; }
-                int have = gridMats.getOrDefault(ing.item().getType(), 0);
+                int have = 0;
+                for (ItemStack is : gridItems) {
+                    if (matchesTypeCmd(is, ing.item())) have += is.getAmount();
+                }
                 if (have < ing.amount()) { matched = false; break; }
             }
             if (matched) return r;
@@ -145,9 +148,8 @@ public class CraftingTableManager {
         return null;
     }
 
-    /** Consume the recipe's ingredients from the grid. */
+    /** Consume the recipe's ingredients from the grid (type + CMD match). */
     public void consumeFromGrid(Inventory inv, CraftRecipe recipe) {
-        // v1.1.2 — NPE guard: null ingredients list / null ingredient / null item.
         java.util.List<CraftRecipe.Ingredient> ings = recipe.ingredients();
         if (ings == null) return;
         for (CraftRecipe.Ingredient ing : ings) {
@@ -156,7 +158,7 @@ public class CraftingTableManager {
             for (int slot : GRID_SLOTS) {
                 if (remaining <= 0) break;
                 ItemStack is = inv.getItem(slot);
-                if (is == null || is.getType() != ing.item().getType()) continue;
+                if (!matchesTypeCmd(is, ing.item())) continue;
                 int take = Math.min(is.getAmount(), remaining);
                 if (take >= is.getAmount()) {
                     inv.setItem(slot, null);
@@ -166,6 +168,25 @@ public class CraftingTableManager {
                 }
                 remaining -= take;
             }
+        }
+    }
+
+    private boolean matchesTypeCmd(ItemStack a, ItemStack b) {
+        if (a == null || b == null) return false;
+        if (a.getType() != b.getType()) return false;
+        return cmd(a) == cmd(b);
+    }
+
+    @SuppressWarnings("deprecation")
+    private int cmd(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return 0;
+        ItemMeta m = item.getItemMeta();
+        if (m == null || !m.hasCustomModelData()) return 0;
+        try {
+            Integer c = m.getCustomModelData();
+            return c != null ? c : 0;
+        } catch (Exception e) {
+            return 0;
         }
     }
 
