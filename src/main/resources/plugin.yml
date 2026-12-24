@@ -14,7 +14,7 @@ softdepend:
 commands:
   pcraft:
     description: Opens the PhoenixCraft crafting menu.
-    usage: /pcraft [rods | baits | stats | achievements | search <query> | recipes | craftbook <id> | table | queue [add <id> [count]|cancel [n]|pause|resume|repeat|reorder <a> <b>] | coop <host|join|contribute|craft|cancel|leave> | orders | spec | tree [id] | rent | blackmarket | sell <all|hand> | giverecipe <player> <id> | reload | help]
+    usage: /pcraft [rods | baits | stats | achievements | search <query> | recipes | craftbook <id> | table | queue [add <id> [count]|cancel [n]|pause|resume|repeat|reorder <a> <b>] | coop <host|join|contribute|craft|cancel|leave> | orders | spec | tree [id] | rent | blackmarket | sell <all|hand> | giverecipe <player> <id> | update | reload | help]
     aliases: [pc]
 
 permissions:

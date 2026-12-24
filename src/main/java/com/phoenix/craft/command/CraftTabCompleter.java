@@ -14,10 +14,13 @@ public class CraftTabCompleter implements TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
             "rods", "rod", "baits", "bait", "stats", "achievements",
             "search", "recipes", "craftbook", "rent", "blackmarket",
-            "table", "queue", "coop", "orders", "spec", "tree", "sell", "help");
+            "table", "queue", "coop", "orders", "spec", "tree", "seasons", "commissions", "events", "sell", "help");
 
     private static final List<String> QUEUE_ACTIONS = List.of(
             "add", "cancel", "pause", "resume", "repeat", "reorder");
+    private static final List<String> COMMISSION_ACTIONS = List.of(
+            "list", "post", "cancel", "claim", "abandon");
+    private static final List<String> SEASON_METRICS = List.of("xp", "crafts", "criticals");
     private static final List<String> COOP_ACTIONS = List.of("host", "join", "contribute", "craft", "cancel", "leave");
 
     @Override
@@ -31,6 +34,8 @@ public class CraftTabCompleter implements TabCompleter {
             List<String> pool = switch (args[0].toLowerCase(Locale.ROOT)) {
                 case "queue", "kuyruk" -> QUEUE_ACTIONS;
                 case "coop", "ortak" -> COOP_ACTIONS;
+                case "commissions", "commission", "komisyon" -> COMMISSION_ACTIONS;
+                case "seasons", "season", "sezon" -> SEASON_METRICS;
                 default -> List.of();
             };
             List<String> out = new ArrayList<>();
@@ -53,6 +58,9 @@ public class CraftTabCompleter implements TabCompleter {
         }
         if (sender.hasPermission("phoenixcraft.admin") && "rl".startsWith(prefix)) {
             out.add("rl");
+        }
+        if (sender.hasPermission("phoenixcraft.admin") && "update".startsWith(prefix)) {
+            out.add("update");
         }
         if (sender.hasPermission("phoenixcraft.admin") && "giverecipe".startsWith(prefix)) {
             out.add("giverecipe");

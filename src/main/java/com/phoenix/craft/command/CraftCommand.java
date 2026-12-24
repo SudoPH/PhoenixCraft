@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * /pcraft command — opens the crafting GUI.
@@ -96,6 +97,16 @@ public class CraftCommand implements CommandExecutor {
             handleReload(sender);
             return true;
         }
+        // /pcraft update is console-friendly too (free GitHub update check).
+        if (args.length >= 1 && (args[0].equalsIgnoreCase("update") || args[0].equalsIgnoreCase("guncelle")
+                || args[0].equalsIgnoreCase("güncelle"))) {
+            if (!sender.hasPermission("phoenixcraft.admin")) {
+                sender.sendMessage(messages.getMessage("reload-no-permission", false));
+                return true;
+            }
+            handleUpdate(sender);
+            return true;
+        }
 
         if (!(sender instanceof Player player)) {
             sender.sendMessage(messages.getMessage("command-player-only", false));
@@ -128,6 +139,9 @@ public class CraftCommand implements CommandExecutor {
             case "orders", "board", "siparisler" -> gui.openOrdersMenu(player);
             case "spec", "specialization", "specializations", "uzmanlik" -> gui.openSpecializationsMenu(player);
             case "tree", "research", "arastirma" -> handleResearch(player, args);
+            case "seasons", "season", "sezon" -> handleSeasons(player, args);
+            case "commissions", "commission", "komisyon" -> handleCommissions(player, args);
+            case "events", "event", "etkinlik" -> handleEvents(player);
             case "sell", "sat" -> handleSell(player, args);
             case "giverecipe", "givetarif" -> handleGiveRecipe(player, args);
             case "help", "?" -> sendHelp(player);
@@ -668,6 +682,28 @@ public class CraftCommand implements CommandExecutor {
         player.sendMessage(messages.getMessage("giverecipe-success", true, ph));
     }
 
+    /** v1.4.0 — /pcraft update: free async GitHub Releases update check. */
+    private void handleUpdate(CommandSender sender) {
+        var checker = plugin.getUpdateChecker();
+        if (checker == null || !checker.isEnabled()) {
+            sender.sendMessage(messages.getMessage("update-disabled", false));
+            return;
+        }
+        sender.sendMessage(messages.getMessage("update-check-started", false));
+        checker.checkAsync(ok -> {
+            if (!ok) {
+                sender.sendMessage(messages.getMessage("update-check-failed", false));
+                return;
+            }
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%current%", plugin.getPluginMeta().getVersion());
+            ph.put("%latest%", checker.getLatestVersion() == null ? "?" : checker.getLatestVersion());
+            ph.put("%url%", checker.getLatestUrl() == null ? "" : checker.getLatestUrl());
+            sender.sendMessage(messages.getMessage(
+                    checker.isUpdateAvailable() ? "update-available" : "update-up-to-date", false, ph));
+        });
+    }
+
     private void handleReload(CommandSender sender) {
         if (!sender.hasPermission("phoenixcraft.admin")) {
             sender.sendMessage(messages.getMessage("reload-no-permission", true));
@@ -786,6 +822,133 @@ public class CraftCommand implements CommandExecutor {
                 }
             }
             default -> player.sendMessage(messages.getMessage("queue-usage", true));
+        }
+    }
+
+    /** v1.4.0 — /pcraft seasons [xp|crafts|criticals] opens the season leaderboard GUI. */
+    private void handleSeasons(Player player, String[] args) {
+        if (plugin.getSeasonManager() == null || !plugin.getSeasonManager().isEnabled()) {
+            player.sendMessage(messages.getMessage("seasons-disabled", true));
+            return;
+        }
+        if (args.length >= 2) gui.setSeasonMetric(player, args[1]);
+        gui.openSeasonsMenu(player);
+    }
+
+    /** v1.4.0 — /pcraft events opens the scheduled crafting events GUI. */
+    private void handleEvents(Player player) {
+        if (plugin.getCraftingEventManager() == null || !plugin.getCraftingEventManager().isEnabled()) {
+            player.sendMessage(messages.getMessage("events-disabled", true));
+            return;
+        }
+        gui.openEventsMenu(player);
+    }
+
+    /** v1.4.0 — /pcraft commissions [list|post <recipe> <count> <reward>|cancel <id>|claim <id>|abandon <id>] */
+    private void handleCommissions(Player player, String[] args) {
+        var manager = plugin.getCommissionManager();
+        if (manager == null || !manager.isEnabled()) {
+            player.sendMessage(messages.getMessage("commissions-disabled", true));
+            return;
+        }
+        if (args.length < 2 || "list".equalsIgnoreCase(args[1]) || "liste".equalsIgnoreCase(args[1])) {
+            gui.openCommissionsMenu(player);
+            return;
+        }
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "post", "ekle" -> {
+                if (args.length < 5) {
+                    player.sendMessage(messages.getMessage("commissions-usage", true));
+                    return;
+                }
+                int count;
+                double reward;
+                try {
+                    count = Integer.parseInt(args[3]);
+                    reward = Double.parseDouble(args[4]);
+                } catch (NumberFormatException e) {
+                    player.sendMessage(messages.getMessage("commissions-usage", true));
+                    return;
+                }
+                String recipeId = args[2].toLowerCase(Locale.ROOT);
+                String err = manager.post(player, recipeId, count, reward);
+                if (err != null) {
+                    player.sendMessage(messages.getMessage(err, true));
+                    return;
+                }
+                // Find the just-posted commission id (newest by poster)
+                String id = "";
+                for (var c : manager.getAll()) {
+                    if (c.posterUuid.equals(player.getUniqueId()) && c.recipeId.equalsIgnoreCase(recipeId)) {
+                        id = c.id.toString();
+                        break;
+                    }
+                }
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%id%", id);
+                ph.put("%recipe%", recipeId);
+                ph.put("%count%", String.valueOf(count));
+                ph.put("%reward%", String.format(Locale.US, "%.2f", reward));
+                player.sendMessage(messages.getMessage("commissions-posted", true, ph));
+            }
+            case "cancel", "iptal" -> {
+                if (args.length < 3) {
+                    player.sendMessage(messages.getMessage("commissions-usage", true));
+                    return;
+                }
+                UUID id = parseUuid(args[2]);
+                if (id == null) {
+                    player.sendMessage(messages.getMessage("commissions-not-found", true));
+                    return;
+                }
+                String err = manager.cancel(player, id);
+                if (err != null) player.sendMessage(messages.getMessage(err, true));
+                else player.sendMessage(messages.getMessage("commissions-cancelled-command", true));
+            }
+            case "claim", "al" -> {
+                if (args.length < 3) {
+                    player.sendMessage(messages.getMessage("commissions-usage", true));
+                    return;
+                }
+                UUID id = parseUuid(args[2]);
+                if (id == null) {
+                    player.sendMessage(messages.getMessage("commissions-not-found", true));
+                    return;
+                }
+                String err = manager.claim(player, id);
+                if (err != null) {
+                    player.sendMessage(messages.getMessage(err, true));
+                    return;
+                }
+                var c = manager.get(id);
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%recipe%", c != null ? c.recipeId : "?");
+                ph.put("%count%", String.valueOf(c != null ? c.count : 0));
+                ph.put("%payout%", String.format(Locale.US, "%.2f", c != null ? manager.getPayout(c.reward) : 0));
+                player.sendMessage(messages.getMessage("commissions-claimed", true, ph));
+            }
+            case "abandon", "birak" -> {
+                if (args.length < 3) {
+                    player.sendMessage(messages.getMessage("commissions-usage", true));
+                    return;
+                }
+                UUID id = parseUuid(args[2]);
+                if (id == null) {
+                    player.sendMessage(messages.getMessage("commissions-not-found", true));
+                    return;
+                }
+                String err = manager.abandon(player, id);
+                player.sendMessage(messages.getMessage(err == null ? "commissions-abandoned" : err, true));
+            }
+            default -> player.sendMessage(messages.getMessage("commissions-usage", true));
+        }
+    }
+
+    private static UUID parseUuid(String raw) {
+        try {
+            return UUID.fromString(raw);
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -966,10 +1129,20 @@ public class CraftCommand implements CommandExecutor {
         if (FeatureFlags.isEnabled(plugin, "research-tree")) {
             player.sendMessage(messages.getMessage("command-help-research", false));
         }
+        if (FeatureFlags.isEnabled(plugin, "seasons")) {
+            player.sendMessage(messages.getMessage("command-help-seasons", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "commissions")) {
+            player.sendMessage(messages.getMessage("command-help-commissions", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "crafting-events")) {
+            player.sendMessage(messages.getMessage("command-help-events", false));
+        }
         player.sendMessage(messages.getMessage("command-help-sell", false));
         if (player.hasPermission("phoenixcraft.admin")) {
             player.sendMessage(messages.getMessage("command-help-giverecipe", false));
             player.sendMessage(messages.getMessage("command-help-reload", false));
+            player.sendMessage(messages.getMessage("command-help-update", false));
         }
     }
 }

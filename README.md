@@ -30,7 +30,7 @@ Craft custom fishing rods and baits through a clean, fully configurable menu wit
 <br>
 
 > [!NOTE]
-> **PhoenixCraft v1.3.0 — Player Experience.** Adds the **Artisan Board** (daily/weekly crafting orders with XP, money and item rewards), **Crafting Specializations** (Rodsmith, Baitmaster, Artisan), the **Research / Recipe Tree GUI** with recipe tracking, **queue improvements** (cancel individual entries, pause/resume, reorder, action-bar progress, completion notifications, auto-repeat), **Crafting Table QoL** (live match preview, recipe picker, auto-fill/clear, shift-click repeat crafting) and the **missing materials helper** with estimated PhoenixFish balance cost. Also ships an optional pixel-art **GUI icon pack** (custom-model-data `60000–60999`) that is merged into the PhoenixFish resource pack, the v1.2.1 PlaceholderAPI expansion, public `PhoenixCraftAPI` + 7 events and a 29-test JUnit 5 suite. Tested with **PhoenixFish 1.7.1** on Paper 26.1.2 and Paper 26.3.
+> **PhoenixCraft v1.4.0 — Larger Systems.** Adds **Crafting Seasons / weekly & monthly leaderboards** with rank + participation rewards, the **Player Commission Board** (escrow-paid crafting commissions fulfilled through the normal craft workflow), and **Scheduled Crafting Events** (e.g. *Artisan Frenzy*: bonus XP, increased crit chance, fee discounts, rare blueprint drops). Every subsystem — including all v1.3.0 systems — has an `enabled` feature flag that can be toggled live via `/pcraft reload`. Includes the optional **GUI icon pack** (71 icons, CMD `60000–60999`) merged into PhoenixFish's single resource pack, PlaceholderAPI expansion, public `PhoenixCraftAPI` + 7 events and a 36-test JUnit 5 suite. Tested with **PhoenixFish 1.7.1** on Paper 26.1.2 and Paper 26.3.
 
 <br>
 
@@ -58,7 +58,11 @@ PhoenixCraft is a standalone **crafting GUI module** for the [PhoenixFish](https
 | 🌳 **Research / Recipe Tree** | Visual multi-step dependency tree, unlock conditions, discovery progress and per-player recipe tracking |
 | 🧰 **Queue & Table QoL** | Individual cancel, pause/resume, reorder, action-bar progress, auto-repeat; live table match preview, recipe picker, auto-fill/clear, shift-click crafting |
 | 🧮 **Missing materials helper** | Highlights missing ingredients on the recipe detail screen with estimated PhoenixFish balance cost |
-| 🎨 **Optional GUI icon pack** | 63 pixel-art icons for every GUI button, card and state via CMD `60000–60999`, merged into the single PhoenixFish pack (vanilla fallback without it) |
+| 🏆 **Crafting Seasons** | Weekly/monthly leaderboards (XP, crafts, criticals) with rank + participation rewards and pending delivery offline |
+| 🤝 **Commission Board** | Escrow-paid player commissions fulfilled through the normal crafting workflow, with fees and anti-abuse limits |
+| 🎉 **Scheduled Events** | Recurring crafting events (e.g. Artisan Frenzy) with bonus XP, crit chance, fee discounts and rare blueprint drops (blueprints need `recipe-sharing`) |
+| 🔔 **Free Update Checker** | Async GitHub Releases API check on startup/every 6h → console warning + optional admin join notice; no API key, no paid service |
+| 🎨 **Optional GUI icon pack** | 71 pixel-art icons for every GUI button, card and state via CMD `60000–60999`, merged into the single PhoenixFish pack (vanilla fallback without it) |
 | 🔄 **Live reload** | `/pcraft reload` applies language/config changes and spins up or tears down managers with feature flags |
 
 <br>
@@ -84,7 +88,7 @@ PhoenixCraft is a standalone **crafting GUI module** for the [PhoenixFish](https
    ```text
    [PhoenixFish] PhoenixFish başarıyla etkinleştirildi!
    [PhoenixCraft] Loaded language: tr
-   [PhoenixCraft] PhoenixCraft v1.3.0 enabled.
+   [PhoenixCraft] PhoenixCraft v1.4.0 enabled.
    [PhoenixCraft] Connected to PhoenixFishAPI: com.phoenix.fish.api.PhoenixFishAPI
    ```
 
@@ -119,6 +123,11 @@ All commands are under `/pcraft` (alias `/pc`).
 | `/pcraft orders` | Open the Artisan Board (daily & weekly orders) |
 | `/pcraft spec` | Open the Crafting Specialization selection GUI |
 | `/pcraft tree [recipe-id]` | Open the research / recipe tree list or a recipe's tree |
+| `/pcraft seasons [xp\|crafts\|criticals]` | Open the Crafting Seasons leaderboard GUI |
+| `/pcraft commissions [list]` | Open the Player Commission Board GUI |
+| `/pcraft commissions post <recipe> <count> <reward>` | Post a commission (reward paid into escrow) |
+| `/pcraft commissions cancel\|claim\|abandon <id>` | Cancel / claim / abandon a commission |
+| `/pcraft events` | Open the Scheduled Crafting Events GUI |
 | `/pcraft coop host <recipe-id>` | Host a co-op crafting session |
 | `/pcraft coop join <player>` | Join a player's co-op session |
 | `/pcraft coop contribute <slot>` | Contribute the stack in inventory slot (0–35) |
@@ -133,6 +142,7 @@ All commands are under `/pcraft` (alias `/pc`).
 | `/pcraft sell <all\|hand>` | Sell crafted items for PhoenixFish balance |
 | `/pcraft giverecipe <player> <recipe-id>` | Give a recipe/book to a player (admin) |
 | `/pcraft reload` | Reload config, language and feature-flag managers (admin, console-friendly) |
+| `/pcraft update` | Check GitHub Releases for a newer version immediately (admin, console-friendly, free) |
 | `/pcraft help` | Show help text |
 
 ### Permissions
@@ -190,6 +200,11 @@ Install PlaceholderAPI and keep `features.placeholderapi.enabled: true` (default
 | `%phoenixcraft_specialization%` | Selected specialization (`rodsmith`, `baitmaster`, `artisan`, `none`) |
 | `%phoenixcraft_orders%` | Number of active Artisan Board orders |
 | `%phoenixcraft_tracked%` | Number of recipes tracked in the research tree |
+| `%phoenixcraft_season%` | Current season key (e.g. `2026-W52` / `2026-12`) |
+| `%phoenixcraft_season_rank%` | Player's current-season rank on the default metric (0 = unranked) |
+| `%phoenixcraft_season_xp%` / `_crafts%` / `_criticals%` | Player's current-season stats |
+| `%phoenixcraft_commissions%` | Number of active commissions on the board |
+| `%phoenixcraft_event%` / `%phoenixcraft_event_time%` | Active event id / seconds remaining (or `none` / `0`) |
 
 All placeholders return `0`/`0:00` when the corresponding manager is disabled. Disable the integration entirely with `features.placeholderapi.enabled: false` (e.g. to remove the expansion on `/pcraft reload`).
 
@@ -227,7 +242,7 @@ Events live in `com.phoenix.craft.api.event` and are fired on the main thread:
 
 ### Optional GUI icon pack (combined with PhoenixFish)
 
-PhoenixCraft ships 63 pixel-art GUI icons covering every screen (navigation arrows, category tabs, main-menu feature icons, craft buttons, queue/table/research/specialization icons, achievements/medals, recipes locked/learned, stats, Artisan Board cards, research conditions, batch preview and table states) in the reserved range **custom-model-data `60000–60999`**. They are **merged into PhoenixFish's single resource pack** — one zip, one `resource-pack` URL, optional for players.
+PhoenixCraft ships 71 pixel-art GUI icons covering every screen (navigation arrows, category tabs, main-menu feature icons, craft buttons, queue/table/research/specialization icons, achievements/medals, recipes locked/learned, stats, Artisan Board cards, research conditions, batch preview, table states, seasons, commissions, crafting events and empty states) in the reserved range **custom-model-data `60000–60999`**. They are **merged into PhoenixFish's single resource pack** — one zip, one `resource-pack` URL, optional for players.
 
 ```bash
 # 1) regenerate the PhoenixCraft fragment (textures, models, manifest, preview)
@@ -237,8 +252,8 @@ cd ../PhoenixFish-repo && python3 tools/resourcepack/build.py
 # → resourcepack/dist/PhoenixFish-ResourcePack-1.7.1.zip
 ```
 
-- Build output in PhoenixCraft: `resourcepack/fragment/` (`assets/phoenixcraft/**` + `dispatcher_entries.json`), `resourcepack/preview/phoenixcraft_gui.png` and the ready-to-install combined pack **`resourcepack/dist/PhoenixCraft-1.3.0-ResourcePack.zip`** (attached to the GitHub release too).
-- `tools/resourcepack/build.py` merges the manifest into `assets/minecraft/items/*.json` (modern 1.21.4+/26.x) and `assets/minecraft/models/item/*.json` (legacy 1.21–1.21.3) inside the combined pack, next to PhoenixFish's own icons/symbols. After rebuilding, copy `../PhoenixFish-repo/resourcepack/dist/PhoenixFish-ResourcePack-1.7.1.zip` to `resourcepack/dist/PhoenixCraft-1.3.0-ResourcePack.zip`.
+- Build output in PhoenixCraft: `resourcepack/fragment/` (`assets/phoenixcraft/**` + `dispatcher_entries.json`), `resourcepack/preview/phoenixcraft_gui.png` and the ready-to-install combined pack **`resourcepack/dist/PhoenixCraft-1.4.0-ResourcePack.zip`**.
+- `tools/resourcepack/build.py` merges the manifest into `assets/minecraft/items/*.json` (modern 1.21.4+/26.x) and `assets/minecraft/models/item/*.json` (legacy 1.21–1.21.3) inside the combined pack, next to PhoenixFish's own icons/symbols. After rebuilding, copy `../PhoenixFish-repo/resourcepack/dist/PhoenixFish-ResourcePack-1.7.1.zip` to `resourcepack/dist/PhoenixCraft-1.4.0-ResourcePack.zip`.
 - Configure with `resource-pack.gui-icons.enabled: true` (default) and `features.gui.icon-pack.enabled: true`; per-icon overrides live under `resource-pack.gui-icons.custom-model-data.<icon-key>` (must stay inside `60000–60999`).
 - Without the pack, vanilla clients simply ignore the unknown CMD values and render the configured materials — nothing breaks.
 - Tests: `GuiIconPackTest` checks the Java registry against the generated fragment manifest so the two can never drift.
@@ -274,6 +289,10 @@ settings:
 | `specializations` | `true` | Rodsmith / Baitmaster / Artisan crafting specializations (`specializations:` section) |
 | `research-tree` | `true` | Research / recipe tree GUI and recipe tracking |
 | `missing-materials-helper` | `true` | Missing-material highlights + estimated cost on recipe detail (`missing-materials:` section) |
+| `seasons` | `true` | Crafting seasons, leaderboards and season rewards (`seasons:` section) |
+| `commissions` | `true` | Player Commission Board with escrow (`commissions:` section) |
+| `crafting-events` | `true` | Scheduled crafting events (`crafting-events:` section) |
+| `update-checker` | `true` | Free async GitHub Releases update notifier (`update-checker:` section) |
 | `gui.icon-pack` | `true` | Assign reserved GUI icon CMDs (`60000–60999`); needs the combined pack to show icons |
 
 > `features.<name>.enabled` is the master switch; the legacy per-section `enabled:` keys (e.g. `economy.enabled`) must also be `true` for runtime behavior.
@@ -353,9 +372,84 @@ resource-pack:
     #   craft: 60050           # optional per-icon overrides (60000-60999)
 ```
 
+### v1.4.0 systems
+
+```yaml
+seasons:
+  enabled: true
+  mode: weekly                 # weekly (ISO week) | monthly
+  timezone: "UTC"
+  ranking-metric: xp           # xp | crafts | criticals
+  leaderboard-top: 10
+  broadcast-new-season: true
+  check-interval-seconds: 300
+  rewards:
+    1: { xp: 2000, money: 5000.0, items: [{ material: DIAMOND, amount: 3 }] }
+    2: { xp: 1200, money: 2500.0, items: [{ material: DIAMOND, amount: 2 }] }
+    3: { xp: 800,  money: 1000.0, items: [{ material: DIAMOND, amount: 1 }] }
+  participation-reward:
+    min-crafts: 1
+    xp: 250
+    money: 500.0
+    items: []
+
+commissions:
+  enabled: true
+  commission-percent: 5.0
+  min-reward: 10.0
+  max-reward: 100000.0
+  max-count: 64
+  max-open-per-player: 5
+  max-active-claims-per-player: 3
+  post-cooldown-seconds: 10
+  expire-minutes: 1440
+  check-interval-seconds: 60
+
+update-checker:
+  enabled: true
+  check-interval-hours: 6
+  notify-admins-on-join: true
+  api-url: "https://api.github.com/repos/SudoPH/PhoenixCraft/releases/latest"
+
+crafting-events:
+  enabled: true
+  check-interval-seconds: 30
+  broadcast: true
+  events:
+    - id: artisan_frenzy
+      display-name: "<gold><bold>Artisan Frenzy</bold></gold>"
+      material: BLAZE_POWDER
+      interval-minutes: 120
+      duration-minutes: 15
+      offset-minutes: 0
+      xp-bonus-percent: 50.0
+      crit-bonus: 0.10
+      fee-discount-percent: 25.0
+      blueprint-drop-chance: 0.10   # requires features.recipe-sharing.enabled=true
+      blueprint-pool: [hardwood_rod, iron_rod, gold_rod]
+```
+
+### Free update checker (`update-checker:`)
+
+No API key, no paid service and no extra dependency — it calls GitHub's public Releases API (`/repos/SudoPH/PhoenixCraft/releases/latest`) with Java 21's built-in `HttpClient`:
+
+- Async check on startup and every `check-interval-hours` (default `6`); GitHub allows 60 anonymous requests/hour per IP, so this uses ~4/day.
+- If a newer stable release exists, logs to console:
+
+  ```text
+  [PhoenixCraft] Update available: v1.4.0 → v1.4.1!
+  [PhoenixCraft] Download: https://github.com/SudoPH/PhoenixCraft/releases/tag/1.4.1
+  ```
+
+- Optional `notify-admins-on-join: true` → one reminder per session to players with `phoenixcraft.admin`.
+- `/pcraft update` (admin, console-friendly) runs an immediate check and reports "update available" or "up to date".
+- Offline/rate-limited requests fail silently; pre-releases are ignored (`releases/latest` returns stable releases only).
+- **Security:** `api-url` is restricted to HTTPS GitHub hosts under `/repos/SudoPH/PhoenixCraft/`; release URLs are restricted to `https://github.com/SudoPH/PhoenixCraft/...` with quotes/control characters rejected (otherwise a fixed fallback URL), and version strings are sanitized to `[a-z0-9._+-]` (max 32 chars). No player-supplied value is ever used as a URL or link.
+- Toggle live with `features.update-checker.enabled` or `update-checker.enabled` (`/pcraft reload`).
+
 ### Other config sections
 
-`notifications`, `sounds`, `tier-sounds`, `particles`, `gui`, `pagination`, `search`, `filters`, `sort`, `economy`, `recipe-sharing`, `recipe-book-crafting`, `recipe-rental`, `discovery`, `blackmarket`, `stats`, `achievements`, `favorites`, `crafting-modifiers`, `artisan-board`, `specializations`, `research-tree`, `missing-materials`, `resource-pack`.
+`notifications`, `sounds`, `tier-sounds`, `particles`, `gui`, `pagination`, `search`, `filters`, `sort`, `economy`, `recipe-sharing`, `recipe-book-crafting`, `recipe-rental`, `discovery`, `blackmarket`, `stats`, `achievements`, `favorites`, `crafting-modifiers`, `artisan-board`, `specializations`, `research-tree`, `missing-materials`, `seasons`, `commissions`, `crafting-events`, `update-checker`, `resource-pack`.
 
 > `/pcraft reload` keeps in-memory progression data intact (stats, achievements, learned recipes, queue, rentals). Achievement definitions are loaded when the achievements manager is created — turn the `achievements` flag off/on or restart to reload definitions.
 
@@ -398,8 +492,8 @@ PhoenixFish remains the source of truth for recipes, fishing data, crafting leve
 git clone https://github.com/SudoPH/PhoenixCraft.git
 cd PhoenixCraft
 mvn clean package
-# → target/PhoenixCraft-1.3.0.jar
-mvn test        # 29 pure-JVM JUnit 5 tests (no server required)
+# → target/PhoenixCraft-1.4.0.jar
+mvn test        # 36 pure-JVM JUnit 5 tests (no server required)
 ```
 
 The build requires the PhoenixFish artifact (`com.Phoenix.Fish:PhoenixFish:1.3.4`) in your local Maven repository. Install the PhoenixFish jar first:
@@ -433,7 +527,9 @@ PhoenixCraft/
     │   ├── batch/BatchPreviewManager.java
     │   ├── blackmarket/BlackMarketManager.java
     │   ├── command/CraftCommand.java + CraftTabCompleter.java
+    │   ├── commissions/CommissionManager.java
     │   ├── coop/CoopManager.java
+    │   ├── events/CraftingEventManager.java
     │   ├── crafting/ (Outcome, Tabs, MultiStep, Unlock, Animation, Decay, CraftFormulas)
     │   ├── economy/EconomyManager.java
     │   ├── favorites/FavoritesManager.java
@@ -445,10 +541,12 @@ PhoenixCraft/
     │   ├── recipes/RecipeManager.java
     │   ├── rental/RentalManager.java
     │   ├── research/ResearchManager.java
+    │   ├── seasons/SeasonManager.java
     │   ├── specialization/SpecializationManager.java
     │   ├── stats/StatsManager.java
     │   ├── steps/MultiStepManager.java
     │   ├── table/ (CraftingTableManager, GridMatcher)
+    │   ├── update/UpdateChecker.java       # free GitHub Releases update notifier
     │   └── util/ (MessageManager, NotificationHelper)
     └── resources/
         ├── config.yml, plugin.yml
@@ -456,13 +554,16 @@ PhoenixCraft/
         ├── messages_{en,tr,zh_cn}.yml
         └── lang/{en,tr,zh_cn}/*.yml
 └── src/test/java/com/phoenix/craft/
+    ├── config/FeatureFlagsConfigTest.java # every system has an enabled flag in config.yml
     ├── config/ManagerLifecycleTest.java   # reload / enable / disable decisions
     ├── crafting/CraftFormulasTest.java    # success, crit & scaling formulas
     ├── gui/GuiIconPackTest.java           # icon registry ↔ generated pack fragment
     ├── orders/ArtisanBoardPeriodTest.java # daily/weekly order keys + spec parsing
     ├── queue/QueueCodecTest.java          # queue.yml persistence
-    └── table/GridMatcherTest.java         # 3×3 recipe matching
-├── tools/iconpack/generate.py             # 63 GUI icons → resourcepack/fragment/
+    ├── seasons/SeasonAndEventScheduleTest.java # season keys + event windows
+    ├── table/GridMatcherTest.java         # 3×3 recipe matching
+    └── update/UpdateCheckerTest.java      # version compare + GitHub JSON parsing
+├── tools/iconpack/generate.py             # 71 GUI icons → resourcepack/fragment/
 └── resourcepack/                          # fragment (textures, models, manifest) + preview
 ```
 
@@ -489,10 +590,10 @@ Plans are indicative and may change based on feedback and testing.
 - [x] **Crafting Table QoL**: matching recipe preview inside the 3×3 grid, recipe picker, auto-fill/clear buttons and shift-click crafting
 - [x] **Missing materials helper**: highlight missing ingredients on the detail screen with estimated PhoenixFish balance cost
 
-**1.4.0 — Larger systems**
-- [ ] **Crafting Seasons / Weekly Leaderboards**: weekly/monthly rankings by crafting XP, crafts and critical successes with season-end and participation rewards
-- [ ] **Player Commission Board**: players post recipe orders paid with PhoenixFish balance; other players fulfil them through the crafting workflow with escrow, commission and anti-abuse limits
-- [ ] **Scheduled crafting events**: 15-minute events such as "Artisan Frenzy" with bonus XP, increased crit chance, fee discounts or rare blueprint drops
+**1.4.0 — Larger systems** ✅
+- [x] **Crafting Seasons / Weekly Leaderboards**: weekly/monthly rankings by crafting XP, crafts and critical successes with season-end and participation rewards
+- [x] **Player Commission Board**: players post recipe orders paid with PhoenixFish balance; other players fulfil them through the crafting workflow with escrow, commission and anti-abuse limits
+- [x] **Scheduled crafting events**: 15-minute events such as "Artisan Frenzy" with bonus XP, increased crit chance, fee discounts or rare blueprint drops
 - [x] **Optional GUI icon pack**: dedicated custom-model-data range and optional resource pack support for PhoenixCraft GUI buttons/tabs (vanilla fallback without the pack) — *shipped early in 1.3.0 (CMD 60000–60999, merged with PhoenixFish pack)*
 
 **Future ideas**
@@ -503,6 +604,15 @@ Plans are indicative and may change based on feedback and testing.
 <br>
 
 ## 📌 Release Notes
+
+### v1.4.0 — Larger Systems
+- **Crafting Seasons / Leaderboards**: weekly (ISO week) or monthly seasons tracking XP, crafts and critical successes (`seasons.yml`); ranked + participation rewards are queued as pending deliveries and granted when players are next online; `/pcraft seasons` GUI with metric switch and reset countdown.
+- **Player Commission Board**: post commissions with the reward paid into escrow from PhoenixFish balance (`/pcraft commissions post <recipe> <count> <reward>`); another player claims it and fulfils it through the normal crafting workflow (GUI/bulk/queue/table); completion pays the fulfiller minus `commission-percent`; expiry refunds escrow; anti-abuse limits (max open/claims, cooldown, one active claim per recipe, own-commission block).
+- **Scheduled Crafting Events**: recurring time-window events (`crafting-events.events`) with bonus XP, crit chance, fee discount and rare blueprint drops (blueprint drops are recipe-book items and require `recipe-sharing` to be enabled; otherwise they are skipped with a startup warning); start/end broadcasts; `/pcraft events` GUI showing active, next start and bonuses.
+- **Every system toggleable**: `seasons`, `commissions`, `crafting-events` feature flags (plus all v1.3.0 systems) create/shut down managers live on `/pcraft reload`; `FeatureFlagsConfigTest` enforces that every feature and GUI flag exists in `config.yml` with an `enabled:` switch.
+- **Free update checker**: async GitHub Releases check (no key/paid service), console warning, optional admin join reminder, `/pcraft update`, toggleable via `update-checker`.
+- **Icon pack**: 8 new icons (seasons/commissions/events/frenzy/metric + seasons/commissions/events empty states) → 71 total; combined pack rebuilt.
+- 36 JUnit 5 tests.
 
 ### v1.3.0 — Player Experience
 - **Artisan Board**: daily/weekly craft orders (`/pcraft orders`), progress/claim GUI, configurable order pool + XP/money/item rewards, `artisan_orders.yml`.

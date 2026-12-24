@@ -277,7 +277,7 @@ gui:
   # ============================================================
   main-menu:
     icons:
-      - slot: 21
+      - slot: 11
         material: "FISHING_ROD"
         name-key: "main-menu-rods-name"
         lore-keys: ["main-menu-rods-lore-1", "main-menu-rods-lore-2"]
@@ -291,20 +291,20 @@ gui:
         value: "none"
         feature: "info-icon"
         dynamic: true   # placeholders %xp%, %xp_required%, %level% are filled at render time
-      - slot: 23
+      - slot: 12
         material: "STICK"
         name-key: "main-menu-baits-name"
         lore-keys: ["main-menu-baits-lore-1", "main-menu-baits-lore-2"]
         action: "category"
         value: "bait"
-      - slot: 30
+      - slot: 31
         material: "BOOK"
         name-key: "main-menu-stats-name"
         lore-keys: ["main-menu-stats-lore-1", "main-menu-stats-lore-2"]
         action: "open_stats"
         value: "none"
         feature: "stats"
-      - slot: 31
+      - slot: 33
         material: "WRITTEN_BOOK"
         name-key: "main-menu-recipes-name"
         lore-keys: ["main-menu-recipes-lore-1", "main-menu-recipes-lore-2"]
@@ -318,27 +318,49 @@ gui:
         action: "open_achievements"
         value: "none"
         feature: "achievements"
-      - slot: 24
+      - slot: 13
         material: "CRAFTING_TABLE"
         name-key: "main-menu-table-name"
         lore-keys: ["main-menu-table-lore-1", "main-menu-table-lore-2"]
         action: "open_table"
         value: "none"
         feature: "crafting-table"
-      - slot: 25
+      - slot: 14
         material: "HOPPER"
         name-key: "main-menu-queue-name"
         lore-keys: ["main-menu-queue-lore-1", "main-menu-queue-lore-2"]
         action: "open_queue"
         value: "none"
         feature: "crafting-queue"
-      - slot: 29
+      - slot: 15
         material: "AMETHYST_SHARD"
         name-key: "main-menu-coop-name"
         lore-keys: ["main-menu-coop-lore-1", "main-menu-coop-lore-2"]
         action: "open_coop"
         value: "none"
         feature: "crafting-coop"
+      # v1.4.0 — seasons / commissions / events icons
+      - slot: 23
+        material: "CLOCK"
+        name-key: "main-menu-seasons-name"
+        lore-keys: ["main-menu-seasons-lore-1", "main-menu-seasons-lore-2"]
+        action: "open_seasons"
+        value: "none"
+        feature: "seasons"
+      - slot: 21
+        material: "EMERALD"
+        name-key: "main-menu-commissions-name"
+        lore-keys: ["main-menu-commissions-lore-1", "main-menu-commissions-lore-2"]
+        action: "open_commissions"
+        value: "none"
+        feature: "commissions"
+      - slot: 24
+        material: "FIREWORK_ROCKET"
+        name-key: "main-menu-events-name"
+        lore-keys: ["main-menu-events-lore-1", "main-menu-events-lore-2"]
+        action: "open_events"
+        value: "none"
+        feature: "crafting-events"
       # v1.3.0 — player experience icons
       - slot: 20
         material: "WRITABLE_BOOK"
@@ -347,14 +369,14 @@ gui:
         action: "open_orders"
         value: "none"
         feature: "artisan-board"
-      - slot: 19
+      - slot: 29
         material: "EXPERIENCE_BOTTLE"
         name-key: "main-menu-spec-name"
         lore-keys: ["main-menu-spec-lore-1", "main-menu-spec-lore-2"]
         action: "open_specializations"
         value: "none"
         feature: "specializations"
-      - slot: 28
+      - slot: 30
         material: "SPYGLASS"
         name-key: "main-menu-research-name"
         lore-keys: ["main-menu-research-lore-1", "main-menu-research-lore-2"]
@@ -1099,6 +1121,17 @@ features:
   missing-materials-helper:
     enabled: true
 
+  # ─── v1.4.0 larger systems ───
+  seasons:
+    enabled: true
+  commissions:
+    enabled: true
+  crafting-events:
+    enabled: true
+  # v1.4.0 — free GitHub Releases update notifier (no API key / paid service)
+  update-checker:
+    enabled: true
+
   # ─── v1.1.0 GUI feature toggles ───
   # These gate specific GUI affordances without disabling the
   # underlying crafting system. When a GUI flag is false, the
@@ -1311,3 +1344,107 @@ resource-pack:
     # spec_artisan, research_track_on, research_track_off, research_discovery
     # custom-model-data:
     #   craft: 60050
+
+
+# ============================================================
+# v1.4.0 — Crafting Seasons / Weekly & Monthly Leaderboards
+# ============================================================
+# Tracks per-season XP, crafts and critical successes; distributes rank and
+# participation rewards when a weekly (ISO week) or monthly season rolls over.
+# Rewards are stored in pending delivery until the player is next online.
+seasons:
+  enabled: true
+  mode: weekly                 # weekly | monthly
+  timezone: "UTC"
+  ranking-metric: xp           # xp | crafts | criticals (default leaderboard metric)
+  leaderboard-top: 10
+  broadcast-new-season: true
+  check-interval-seconds: 300
+  # Ranked rewards (rank = 1, 2, 3, ...) sorted by ranking-metric
+  rewards:
+    1:
+      xp: 2000
+      money: 5000.0
+      items:
+        - material: DIAMOND
+          amount: 3
+    2:
+      xp: 1200
+      money: 2500.0
+      items:
+        - material: DIAMOND
+          amount: 2
+    3:
+      xp: 800
+      money: 1000.0
+      items:
+        - material: DIAMOND
+          amount: 1
+  # Participation reward for every player meeting min-crafts
+  participation-reward:
+    min-crafts: 1
+    xp: 250
+    money: 500.0
+    items: []
+
+# ============================================================
+# v1.4.0 — Player Commission Board
+# ============================================================
+# Posters pay a reward into escrow from PhoenixFish balance. A player claims
+# the commission, then crafts the requested recipe through the normal craft
+# workflow; when the count is reached the escrow pays them minus the fee.
+commissions:
+  enabled: true
+  commission-percent: 5.0      # fee retained from the reward
+  min-reward: 10.0
+  max-reward: 100000.0
+  max-count: 64
+  max-open-per-player: 5       # anti-abuse: open commissions per poster
+  max-active-claims-per-player: 3
+  post-cooldown-seconds: 10
+  expire-minutes: 1440
+  check-interval-seconds: 60
+
+# ============================================================
+# v1.4.0 — Scheduled Crafting Events
+# ============================================================
+# Recurring time-window events scheduled over epoch minutes:
+#   active = floorMod(minutes - offset, interval) < duration
+# Bonuses stack across simultaneously active events while active.
+crafting-events:
+  enabled: true
+  check-interval-seconds: 30
+  broadcast: true              # broadcast start/end messages to online players
+  events:
+    - id: artisan_frenzy
+      display-name: "<gold><bold>Artisan Frenzy</bold></gold>"
+      material: BLAZE_POWDER
+      interval-minutes: 120
+      duration-minutes: 15
+      offset-minutes: 0
+      xp-bonus-percent: 50.0
+      crit-bonus: 0.10
+      fee-discount-percent: 25.0
+      blueprint-drop-chance: 0.10   # requires features.recipe-sharing.enabled=true
+      blueprint-pool:
+        - hardwood_rod
+        - iron_rod
+        - gold_rod
+
+
+# ============================================================
+# v1.4.0 — Update Checker (free, no API key, no paid service)
+# ============================================================
+# Checks GitHub's public Releases API asynchronously on startup and every
+# check-interval-hours. No player data is sent; GitHub allows 60 anonymous
+# requests/hour per IP. Offline/rate-limit errors are silent.
+# Notifies the console (and optionally admins on join) when a newer stable
+# release exists. /pcraft update runs an immediate admin check.
+# Security: the checker only accepts HTTPS GitHub hosts under
+# /repos/SudoPH/PhoenixCraft/ (official API) and sanitizes release URLs /
+# version strings — no player input is ever used as a URL.
+update-checker:
+  enabled: true
+  check-interval-hours: 6
+  notify-admins-on-join: true
+  api-url: "https://api.github.com/repos/SudoPH/PhoenixCraft/releases/latest"

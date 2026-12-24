@@ -235,6 +235,14 @@ public class CraftingListener implements Listener {
             case "table_pick" -> {
                 if (value != null) gui.handleTablePick(player, value);
             }
+            // ─── v1.4.0 — Seasons / Commissions / Crafting events ───
+            case "open_seasons" -> gui.openSeasonsMenu(player);
+            case "seasons_metric" -> gui.handleSeasonMetricCycle(player);
+            case "open_commissions" -> gui.openCommissionsMenu(player);
+            case "commission_click" -> {
+                if (value != null) gui.handleCommissionClick(player, value);
+            }
+            case "open_events" -> gui.openEventsMenu(player);
             case "close" -> player.closeInventory();
             case "none" -> { /* informational item, do nothing */ }
             default -> { /* unknown action, ignore */ }
@@ -275,6 +283,7 @@ public class CraftingListener implements Listener {
             case "queue" -> gui.openQueueMenu(player, page);
             case "research" -> gui.openResearchList(player, page);
             case "orders" -> gui.openOrdersMenu(player, page);
+            case "commissions" -> gui.openCommissionsMenu(player, page);
             case "table_picker" -> gui.openTablePicker(player, page);
             default -> { /* unknown menu type, ignore */ }
         }

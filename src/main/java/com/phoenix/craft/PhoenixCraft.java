@@ -9,6 +9,7 @@ import com.phoenix.craft.command.CraftCommand;
 import com.phoenix.craft.command.CraftTabCompleter;
 import com.phoenix.craft.config.FeatureFlags;
 import com.phoenix.craft.config.ManagerLifecycle;
+import com.phoenix.craft.commissions.CommissionManager;
 import com.phoenix.craft.coop.CoopManager;
 import com.phoenix.craft.crafting.CraftingAnimationManager;
 import com.phoenix.craft.crafting.CraftingOutcomeManager;
@@ -17,6 +18,7 @@ import com.phoenix.craft.crafting.UnlockConditionChecker;
 import com.phoenix.craft.decay.RecipeDecayManager;
 import com.phoenix.craft.discovery.DiscoveryManager;
 import com.phoenix.craft.economy.EconomyManager;
+import com.phoenix.craft.events.CraftingEventManager;
 import com.phoenix.craft.favorites.FavoritesManager;
 import com.phoenix.craft.gui.CraftingGUIManager;
 import com.phoenix.craft.integration.PlaceholderSupport;
@@ -24,12 +26,14 @@ import com.phoenix.craft.listener.CraftingListener;
 import com.phoenix.craft.orders.ArtisanBoardManager;
 import com.phoenix.craft.queue.CraftingQueueManager;
 import com.phoenix.craft.research.ResearchManager;
+import com.phoenix.craft.seasons.SeasonManager;
 import com.phoenix.craft.specialization.SpecializationManager;
 import com.phoenix.craft.recipes.RecipeManager;
 import com.phoenix.craft.rental.RentalManager;
 import com.phoenix.craft.stats.StatsManager;
 import com.phoenix.craft.steps.MultiStepManager;
 import com.phoenix.craft.table.CraftingTableManager;
+import com.phoenix.craft.update.UpdateChecker;
 import com.phoenix.craft.util.MessageManager;
 import com.phoenix.fish.api.PhoenixFishAPI;
 import com.phoenix.fish.event.PhoenixFishReloadEvent;
@@ -102,6 +106,12 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
     private ArtisanBoardManager artisanBoardManager;
     private SpecializationManager specializationManager;
     private ResearchManager researchManager;
+
+    // v1.4.0 — larger systems
+    private SeasonManager seasonManager;
+    private CommissionManager commissionManager;
+    private CraftingEventManager craftingEventManager;
+    private UpdateChecker updateChecker;
 
     @Override
     public void onEnable() {
@@ -360,6 +370,61 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             }
             default -> { }
         }
+        // v1.4.0 — Crafting Seasons / leaderboards
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "seasons"), seasonManager != null)) {
+            case CREATE -> this.seasonManager = new SeasonManager(this, this::getFishApi);
+            case SHUTDOWN -> {
+                seasonManager.shutdown();
+                this.seasonManager = null;
+                getLogger().info("SeasonManager disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("SeasonManager disabled by features.seasons.enabled=false — zero overhead.");
+            }
+            default -> { }
+        }
+
+        // v1.4.0 — Player Commission Board
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "commissions"), commissionManager != null)) {
+            case CREATE -> this.commissionManager = new CommissionManager(this, this::getFishApi);
+            case SHUTDOWN -> {
+                commissionManager.shutdown();
+                this.commissionManager = null;
+                getLogger().info("CommissionManager disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("CommissionManager disabled by features.commissions.enabled=false — zero overhead.");
+            }
+            default -> { }
+        }
+
+        // v1.4.0 — Scheduled crafting events
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "crafting-events"), craftingEventManager != null)) {
+            case CREATE -> this.craftingEventManager = new CraftingEventManager(this, this::getFishApi);
+            case SHUTDOWN -> {
+                craftingEventManager.shutdown();
+                this.craftingEventManager = null;
+                getLogger().info("CraftingEventManager disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("CraftingEventManager disabled by features.crafting-events.enabled=false — zero overhead.");
+            }
+            default -> { }
+        }
+
+        // v1.4.0 — free GitHub Releases update notifier
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "update-checker"), updateChecker != null)) {
+            case CREATE -> this.updateChecker = new UpdateChecker(this);
+            case SHUTDOWN -> {
+                updateChecker.shutdown();
+                this.updateChecker = null;
+                getLogger().info("UpdateChecker disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("UpdateChecker disabled by features.update-checker.enabled=false — zero overhead.");
+            }
+            default -> { }
+        }
     }
 
     /**
@@ -522,11 +587,20 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             guiManager.setArtisanBoardManager(artisanBoardManager);
             guiManager.setSpecializationManager(specializationManager);
             guiManager.setResearchManager(researchManager);
+            guiManager.setSeasonManager(seasonManager);
+            guiManager.setCommissionManager(commissionManager);
+            guiManager.setCraftingEventManager(craftingEventManager);
         }
-        // Artisan fee discount: register a live provider on EconomyManager.
+        // Live fee-discount provider: Artisan specialization + active crafting events.
         if (economyManager != null) {
-            economyManager.setFeeDiscountPercentProvider(uuid ->
-                    specializationManager != null ? specializationManager.feeDiscountPercent(uuid) : 0.0);
+            economyManager.setFeeDiscountPercentProvider(uuid -> {
+                double pct = 0.0;
+                if (specializationManager != null) pct += specializationManager.feeDiscountPercent(uuid);
+                if (craftingEventManager != null && craftingEventManager.isEnabled()) {
+                    pct += craftingEventManager.getActiveFeeDiscountPercent();
+                }
+                return Math.min(100.0, pct);
+            });
         }
         if (command != null) {
             command.refreshManagers();
@@ -594,6 +668,18 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         if (researchManager != null) {
             researchManager.shutdown();
         }
+        if (seasonManager != null) {
+            seasonManager.shutdown();
+        }
+        if (commissionManager != null) {
+            commissionManager.shutdown();
+        }
+        if (craftingEventManager != null) {
+            craftingEventManager.shutdown();
+        }
+        if (updateChecker != null) {
+            updateChecker.shutdown();
+        }
 
         if (messageManager != null) {
             getLogger().info(messageManager.getPlainMessage("console-plugin-disabled"));
@@ -649,6 +735,12 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             if (researchManager != null) {
                 researchManager.save();
             }
+            if (seasonManager != null) {
+                seasonManager.save();
+            }
+            if (commissionManager != null) {
+                commissionManager.save();
+            }
         }, intervalTicks, intervalTicks);
     }
 
@@ -685,6 +777,12 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         if (coopManager != null) {
             coopManager.refundPending(event.getPlayer());
         }
+        if (seasonManager != null && seasonManager.isEnabled()) {
+            seasonManager.deliverPending(event.getPlayer());
+        }
+        if (updateChecker != null) {
+            updateChecker.notifyAdminOnJoin(event.getPlayer());
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -696,6 +794,7 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         }
         if (animationManager != null) animationManager.cancelFor(uuid);
         if (coopManager != null) coopManager.removePlayer(uuid);
+        if (updateChecker != null) updateChecker.clearJoinNotice(uuid);
     }
 
     // =====================================================================
@@ -770,6 +869,10 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
     public ArtisanBoardManager getArtisanBoardManager() { return artisanBoardManager; }
     public SpecializationManager getSpecializationManager() { return specializationManager; }
     public ResearchManager getResearchManager() { return researchManager; }
+    public SeasonManager getSeasonManager() { return seasonManager; }
+    public CommissionManager getCommissionManager() { return commissionManager; }
+    public CraftingEventManager getCraftingEventManager() { return craftingEventManager; }
+    public UpdateChecker getUpdateChecker() { return updateChecker; }
 
     /**
      * Reload PhoenixCraft config + language files. Called by /pcraft reload.
@@ -797,6 +900,10 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         syncAdvancedManagers(false);
         rebindManagers();
         if (artisanBoardManager != null) artisanBoardManager.reload();
+        if (seasonManager != null) seasonManager.reload();
+        if (commissionManager != null) commissionManager.reload();
+        if (craftingEventManager != null) craftingEventManager.reload();
+        if (updateChecker != null) updateChecker.reload();
         if (placeholderSupport != null) placeholderSupport.sync();
 
         // Step 4: clear stale pending searches and close open GUIs so menus

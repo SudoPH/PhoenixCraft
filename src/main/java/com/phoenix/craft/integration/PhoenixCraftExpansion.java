@@ -70,6 +70,30 @@ public final class PhoenixCraftExpansion extends PlaceholderExpansion {
         if (key.equals("blackmarket_time_formatted") || key.equals("blackmarket_refresh_formatted")) {
             return formatClock(getBlackMarketRemainingSeconds());
         }
+        // v1.4.0 — global season / commission / event placeholders
+        if (key.equals("season") || key.equals("season_key")) {
+            var sm = plugin.getSeasonManager();
+            return sm == null ? "none" : String.valueOf(sm.getSeasonKey());
+        }
+        if (key.equals("commissions") || key.equals("commission_count") || key.equals("open_commissions")) {
+            var cm = plugin.getCommissionManager();
+            return String.valueOf(cm == null ? 0 : cm.getOpenCount());
+        }
+        if (key.equals("event") || key.equals("active_event")) {
+            var em = plugin.getCraftingEventManager();
+            if (em == null) return "none";
+            var active = em.getActiveEvents();
+            return active.isEmpty() ? "none" : active.get(0).id;
+        }
+        if (key.equals("event_time") || key.equals("active_event_time")) {
+            var em = plugin.getCraftingEventManager();
+            if (em == null) return "0";
+            long now = System.currentTimeMillis();
+            for (var def : em.getActiveEvents()) {
+                return String.valueOf(em.getTimeUntilEndMillis(def, now) / 1000L);
+            }
+            return "0";
+        }
 
         if (player == null) return null;
         UUID uuid = player.getUniqueId();
@@ -124,6 +148,23 @@ public final class PhoenixCraftExpansion extends PlaceholderExpansion {
             case "orders_count": {
                 var manager = plugin.getArtisanBoardManager();
                 return manager == null ? "0" : String.valueOf(manager.getActiveOrders().size());
+            }
+            case "season_rank": {
+                var sm = plugin.getSeasonManager();
+                if (sm == null) return "0";
+                return String.valueOf(sm.getPlayerRank(player.getUniqueId(), sm.getRankingMetric()));
+            }
+            case "season_xp": {
+                var sm = plugin.getSeasonManager();
+                return String.valueOf(sm == null ? 0 : sm.getStats(player.getUniqueId()).xp);
+            }
+            case "season_crafts": {
+                var sm = plugin.getSeasonManager();
+                return String.valueOf(sm == null ? 0 : sm.getStats(player.getUniqueId()).crafts);
+            }
+            case "season_criticals": {
+                var sm = plugin.getSeasonManager();
+                return String.valueOf(sm == null ? 0 : sm.getStats(player.getUniqueId()).criticals);
             }
             default:
                 break;

@@ -29,6 +29,10 @@
         {
           "threshold": 60004,
           "model": "phoenixcraft:item/gui_search"
+        },
+        {
+          "threshold": 60174,
+          "model": "phoenixcraft:item/gui_season_metric"
         }
       ]
     },
@@ -127,6 +131,18 @@
         {
           "threshold": 60163,
           "model": "phoenixcraft:item/gui_table_empty"
+        },
+        {
+          "threshold": 60175,
+          "model": "phoenixcraft:item/gui_seasons_empty"
+        },
+        {
+          "threshold": 60176,
+          "model": "phoenixcraft:item/gui_commissions_empty"
+        },
+        {
+          "threshold": 60177,
+          "model": "phoenixcraft:item/gui_events_empty"
         }
       ]
     },
@@ -442,6 +458,42 @@
         {
           "threshold": 60153,
           "model": "phoenixcraft:item/gui_order_ready"
+        }
+      ]
+    },
+    "CLOCK": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60170,
+          "model": "phoenixcraft:item/gui_seasons"
+        }
+      ]
+    },
+    "EMERALD": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60171,
+          "model": "phoenixcraft:item/gui_commissions"
+        }
+      ]
+    },
+    "FIREWORK_ROCKET": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60172,
+          "model": "phoenixcraft:item/gui_events"
+        }
+      ]
+    },
+    "BLAZE_POWDER": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60173,
+          "model": "phoenixcraft:item/gui_event_frenzy"
         }
       ]
     }

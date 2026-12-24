@@ -107,6 +107,16 @@ REGISTRY = [
     ("batch_summary", 60164, ["BOOK"]),
     ("batch_status", 60165, ["EXPERIENCE_BOTTLE"]),
     ("batch_confirm", 60166, ["LIME_CONCRETE"]),
+    # v1.4.0 — seasons / commissions / events
+    ("seasons", 60170, ["CLOCK"]),
+    ("commissions", 60171, ["EMERALD"]),
+    ("events", 60172, ["FIREWORK_ROCKET"]),
+    ("event_frenzy", 60173, ["BLAZE_POWDER"]),
+    ("season_metric", 60174, ["COMPASS"]),
+    # v1.4.0 — empty-state icons (seasons / commissions / events)
+    ("seasons_empty", 60175, ["PAPER"]),
+    ("commissions_empty", 60176, ["PAPER"]),
+    ("events_empty", 60177, ["PAPER"]),
 ]
 
 # Block-form materials need a block fallback rather than item/generated.
@@ -1476,6 +1486,219 @@ def i_batch_confirm():
     return p.image(GREEN_OUT)
 
 
+# ─── icons: v1.4.0 seasons / commissions / events ───────────────────────────
+def i_seasons():
+    p = Painter()
+    # calendar page with golden trophy / star medal
+    p.rrect([4, 5, 28, 30], 3, C("#8a2a2a"))
+    p.rrect([5, 6, 27, 29], 2, C("#c8483c"))
+    p.rrect([5, 6, 27, 12], 2, C("#8a1e22"))
+    p.line([(6, 7), (26, 7)], C("#ff8a7a"), 1)
+    p.rrect([6, 12, 26, 28], 2, PARCH_D)
+    p.rrect([7, 12, 25, 27], 1, PARCH)
+    p.poly([(7, 12), (25, 12), (25, 16), (7, 16)], PARCH_L)
+    # binding rings
+    for x in (9, 15, 21):
+        p.rrect([x, 2, x + 4, 9], 1, STEEL_D)
+        p.rect([x + 1, 3, x + 3, 8], STEEL_L)
+        p.put(x + 1, 3, C("#ffffff"))
+    # day dots grid
+    for gy in range(2):
+        for gx in range(4):
+            x = 8 + gx * 4; y = 19 + gy * 4
+            p.rrect([x, y, x + 2, y + 2], 1, BLUE if (gx + gy) < 4 else C("#c8b890"))
+    # gold star medal overlay
+    disc3d(p, 21, 18, 8.5, GOLD_D, GOLD, GOLD_L, GOLD_D, GOLD, GOLD_L)
+    star3d(p, 21, 18, 5.4, 2.3, GOLD_D, GOLD_L, GOLD_HI, C("#ffffff"))
+    sparkle(p, 6, 22, GOLD_L, 1)
+    sparkle(p, 26, 6, C("#ffffff"), 1)
+    return p.image(PARCH_OUT)
+
+
+def i_commissions():
+    p = Painter()
+    # parchment contract with wooden rollers
+    p.rrect([5, 4, 27, 7], 2, WOOD_D)
+    p.line([(6, 5), (26, 5)], WOOD_L, 1)
+    p.rrect([5, 24, 27, 29], 2, WOOD_D)
+    p.line([(6, 26), (26, 26)], WOOD, 1)
+    p.ellipse([2, 3, 7, 9], WOOD_D); p.ellipse([3, 4, 6, 8], GOLD_L)
+    p.ellipse([25, 3, 30, 9], WOOD_D); p.ellipse([26, 4, 29, 8], GOLD_L)
+    p.ellipse([2, 23, 7, 29], WOOD_D); p.ellipse([3, 25, 6, 28], GOLD_L)
+    p.ellipse([25, 23, 30, 29], WOOD_D); p.ellipse([26, 25, 29, 28], GOLD_L)
+    # parchment sheet
+    p.poly([(6, 6), (26, 6), (26, 26), (6, 26)], PARCH_D)
+    p.poly([(7, 7), (25, 7), (25, 25), (7, 25)], PARCH)
+    p.poly([(7, 7), (25, 7), (25, 12), (7, 12)], PARCH_L)
+    # text lines + green check
+    for y in (12, 15, 18):
+        p.line([(9, y), (18, y)], PARCH_D, 1)
+    p.line([(9, 12), (11, 14), (16, 9)], GREEN_D, 2)
+    p.line([(9, 12), (11, 14), (16, 9)], GREEN, 1)
+    # gold coin with star + emerald seal
+    disc3d(p, 21, 20, 8.5, GOLD_D, GOLD, GOLD_L, GOLD_D, GOLD, GOLD_L)
+    p.ellipse([17, 18, 25, 26], C("#c83a52"))
+    p.ellipse([18, 19, 24, 25], C("#2ecc71"))
+    p.ellipse([19, 20, 22, 22], C("#a8ffc8"))
+    p.put(20, 21, C("#ffffff"))
+    star3d(p, 21, 20, 4.2, 1.8, C("#145a2e"), GREEN_L, C("#e8fff0"), C("#ffffff"))
+    sparkle(p, 13, 8, C("#ffffff"), 1)
+    return p.image(PARCH_OUT)
+
+
+def i_events():
+    p = Painter()
+    # firework burst
+    rays = [
+        ((16, 16), (16, 3)), ((16, 16), (16, 29)),
+        ((16, 16), (3, 16)), ((16, 16), (29, 16)),
+        ((16, 16), (6, 6)), ((16, 16), (26, 6)),
+        ((16, 16), (6, 26)), ((16, 16), (26, 26)),
+    ]
+    cols = [GOLD_L, CYAN_L, PURPLE_L, RED_L, GREEN_L, GOLD_L, CYAN_L, RED_L]
+    for i, ((x0, y0), (x1, y1)) in enumerate(rays):
+        p.line([(x0, y0), (x1, y1)], cols[i % len(cols)], 1)
+        ex = x1 + (1 if x1 > 16 else -1 if x1 < 16 else 0)
+        ey = y1 + (1 if y1 > 16 else -1 if y1 < 16 else 0)
+        p.put(x1, y1, C("#ffffff"))
+        p.put(ex, ey, cols[(i + 2) % len(cols)])
+    # colored spark dots around
+    for x, y, c in ((16, 2, RED), (30, 16, GOLD), (16, 30, CYAN_L), (2, 16, PURPLE_L),
+                    (4, 4, RED_L), (28, 4, GOLD_L), (4, 28, CYAN_L), (28, 28, PURPLE_L)):
+        p.put(x, y, c); p.put(x + 1, y, c)
+    # central star burst
+    star3d(p, 16, 16, 8.5, 3.6, GOLD_D, GOLD, GOLD_L, C("#ffffff"))
+    p.ellipse([12, 12, 20, 20], C("#fff6c0"))
+    star3d(p, 16, 16, 5.0, 2.0, GOLD_D, CYAN_L, C("#ffffff"), C("#ffffff"))
+    return p.image(C("#14203a"))
+
+
+def i_event_frenzy():
+    p = Painter()
+    # orange/red flame behind the hammer
+    flame_out = [(6, 29), (3, 22), (7, 18), (5, 12), (10, 14), (11, 7), (15, 12),
+                 (18, 4), (20, 12), (25, 9), (23, 16), (27, 20), (23, 26), (22, 29)]
+    p.poly(flame_out, RED_D)
+    flame_mid = [(8, 27), (6, 22), (9, 19), (8, 15), (12, 17), (13, 11), (16, 15),
+                 (18, 9), (19, 15), (23, 13), (21, 19), (24, 22), (21, 26), (20, 27)]
+    p.poly(flame_mid, RED)
+    flame_inner = [(10, 26), (9, 22), (12, 20), (12, 16), (15, 19), (16, 14),
+                   (18, 19), (21, 18), (19, 23), (20, 26)]
+    p.poly(flame_inner, GOLD)
+    p.poly([(12, 26), (12, 22), (15, 21), (16, 18), (17, 22), (18, 26)], GOLD_L)
+    # silver hammer on top
+    p.line([(9, 22), (20, 11)], WOOD_D, 5)
+    p.line([(9, 22), (20, 11)], WOOD_L, 3)
+    p.poly([(17, 4), (28, 13), (24, 18), (13, 9)], STEEL_D)
+    p.poly([(18, 6), (26, 13), (23, 16), (15, 9)], STEEL_L)
+    p.line([(19, 7), (25, 12)], C("#ffffff"), 1)
+    sparkle(p, 6, 8, GOLD_HI, 2)
+    sparkle(p, 27, 22, GOLD_L, 1)
+    return p.image(C("#2a0c06"))
+
+
+def i_season_metric():
+    p = Painter()
+    # circular refresh arrows around a compass star
+    p.arc([3, 3, 28, 28], 200, 345, GOLD_D, 5)
+    p.arc([3, 3, 28, 28], 200, 345, GOLD_L, 3)
+    p.arc([3, 3, 28, 28], 20, 165, GOLD_D, 5)
+    p.arc([3, 3, 28, 28], 20, 165, GOLD_L, 3)
+    p.poly([(20, 2), (29, 8), (19, 11)], GOLD_D)
+    p.poly([(21, 4), (27, 8), (20, 10)], GOLD_L)
+    p.poly([(12, 30), (3, 24), (13, 21)], GOLD_D)
+    p.poly([(11, 28), (5, 24), (12, 22)], GOLD_L)
+    # compass disc center
+    disc3d(p, 16, 16, 9.5, NAVY_D, NAVY, NAVY_L, CYAN_D, CYAN, CYAN_L)
+    # compass needle (red north / white south)
+    p.poly([(16, 8), (19, 16), (13, 16)], RED_D)
+    p.poly([(16, 9), (18, 15), (14, 15)], RED_L)
+    p.poly([(16, 24), (13, 16), (19, 16)], STEEL_L)
+    p.ellipse([14, 14, 18, 18], GOLD_D)
+    p.ellipse([15, 15, 17, 17], GOLD_HI)
+    sparkle(p, 6, 6, C("#ffffff"), 1)
+    return p.image(GOLD_OUT)
+
+
+# ─── icons: v1.4.0 empty states ─────────────────────────────────────────────
+def i_seasons_empty():
+    p = Painter()
+    # muted empty podium (no ranked crafters yet)
+    bars = [
+        (2, 20, 11, 29, C("#2c3446"), C("#4a5672"), C("#7a88a8")),
+        (11, 14, 21, 29, C("#34405a"), C("#5a6a8e"), C("#9aa8c8")),
+        (21, 22, 30, 29, C("#2c3446"), C("#4a5672"), C("#7a88a8")),
+    ]
+    for x0, y0, x1, y1, dark, mid, light in bars:
+        p.rrect([x0, y0, x1, y1], 2, dark)
+        p.rrect([x0 + 1, y0 + 1, x1 - 1, y1 - 1], 1, mid)
+        p.rrect([x0 + 2, y0 + 2, x1 - 2, y0 + 5], 1, light)
+        # dashed podium face
+        for y in range(y0 + 8, y1 - 2, 3):
+            for x in range(x0 + 3, x1 - 2, 3):
+                p.put(x, y, light)
+    # dashed crown outline above center bar
+    p.line([(11, 8), (13, 4), (16, 7), (19, 4), (21, 8)], C("#5a6a8e"), 2)
+    p.line([(12, 9), (20, 9)], C("#9aa8c8"), 1)
+    p.put(16, 7, GOLD_L); p.put(16, 8, GOLD_D)
+    # hourglass hint (waiting for first crafter)
+    sparkle(p, 26, 7, C("#ffffff"), 2)
+    sparkle(p, 5, 9, STEEL_L, 1)
+    return p.image(NAVY_OUT)
+
+
+def i_commissions_empty():
+    p = Painter()
+    # pinned empty parchment with dashed text lines and muted coin
+    p.rrect([5, 4, 27, 29], 3, C("#3a445a"))
+    p.rrect([6, 5, 26, 28], 2, C("#5a6a8e"))
+    p.poly([(8, 7), (24, 7), (24, 25), (8, 25)], PARCH_D)
+    p.poly([(9, 8), (23, 8), (23, 24), (9, 24)], C("#e8e4d8"))
+    p.poly([(9, 8), (23, 8), (23, 11), (9, 11)], C("#f6f4ec"))
+    # push pin
+    p.ellipse([13, 2, 19, 7], RED_D)
+    p.ellipse([14, 2, 18, 6], RED)
+    p.put(15, 3, RED_L); p.put(15, 4, C("#ffffff"))
+    # dashed text lines
+    for y in (14, 17, 20):
+        for x in range(11, 21, 3):
+            p.line([(x, y), (x + 1, y)], C("#a8a294"), 1)
+    # muted coin with minus (no commission)
+    disc3d(p, 21, 22, 7.5, STEEL_D, STEEL, STEEL_L, C("#3a4254"), C("#5a667e"), C("#8a98b4"))
+    p.line([(17, 22), (25, 22)], C("#2a3244"), 3)
+    p.line([(18, 21), (24, 21)], C("#c8d4e4"), 1)
+    sparkle(p, 6, 7, C("#ffffff"), 1)
+    return p.image(STEEL_OUT)
+
+
+def i_events_empty():
+    p = Painter()
+    # faded calendar with muted firework / star = no events scheduled
+    p.rrect([4, 5, 28, 29], 3, C("#2c3446"))
+    p.rrect([5, 6, 27, 28], 2, C("#5a6a8e"))
+    p.rrect([5, 6, 27, 12], 2, C("#3a4664"))
+    p.line([(6, 7), (26, 7)], C("#9aa8c8"), 1)
+    p.rrect([7, 12, 25, 26], 1, C("#e8e4d8"))
+    for x in (9, 15, 21):
+        p.rrect([x, 2, x + 4, 9], 1, STEEL_D)
+        p.rect([x + 1, 3, x + 3, 8], STEEL_L)
+        p.put(x + 1, 3, C("#ffffff"))
+    # faint day grid
+    for gy in range(2):
+        for gx in range(3):
+            x = 10 + gx * 5; y = 16 + gy * 5
+            p.rrect([x, y, x + 2, y + 2], 1, C("#c8c4b8"))
+    # faded firework burst in center
+    for dx, dy in ((0, -4), (0, 4), (-4, 0), (4, 0), (-3, -3), (3, -3), (-3, 3), (3, 3)):
+        p.line([(16, 21), (16 + dx, 21 + dy)], C("#8a98b4"), 1)
+        p.put(16 + dx, 21 + dy, C("#c8d4e4"))
+    p.ellipse([14, 19, 18, 23], GOLD_D)
+    p.ellipse([15, 20, 17, 22], GOLD_L)
+    sparkle(p, 6, 8, C("#ffffff"), 1)
+    sparkle(p, 26, 22, STEEL_L, 1)
+    return p.image(NAVY_OUT)
+
+
 # ─── registry of drawing functions ──────────────────────────────────────────
 DRAWERS = {
     "nav_prev": lambda: i_nav("prev"),
@@ -1541,6 +1764,14 @@ DRAWERS = {
     "batch_summary": i_batch_summary,
     "batch_status": i_batch_status,
     "batch_confirm": i_batch_confirm,
+    "seasons": i_seasons,
+    "commissions": i_commissions,
+    "events": i_events,
+    "event_frenzy": i_event_frenzy,
+    "season_metric": i_season_metric,
+    "seasons_empty": i_seasons_empty,
+    "commissions_empty": i_commissions_empty,
+    "events_empty": i_events_empty,
 }
 
 

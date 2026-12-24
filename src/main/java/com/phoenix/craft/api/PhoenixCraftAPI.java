@@ -197,6 +197,48 @@ public final class PhoenixCraftAPI {
         return manager.getTracked(uuid);
     }
 
+    // ------------------------------------------------------------------
+    //  v1.4.0 — seasons / commissions / events
+    // ------------------------------------------------------------------
+
+    public String getSeasonKey() {
+        var manager = plugin.getSeasonManager();
+        return manager == null ? "none" : String.valueOf(manager.getSeasonKey());
+    }
+
+    public int getSeasonRank(UUID uuid) {
+        var manager = plugin.getSeasonManager();
+        if (manager == null || uuid == null) return 0;
+        return manager.getPlayerRank(uuid, manager.getRankingMetric());
+    }
+
+    public int getSeasonXp(UUID uuid) {
+        var manager = plugin.getSeasonManager();
+        return manager == null || uuid == null ? 0 : manager.getStats(uuid).xp;
+    }
+
+    public int getSeasonCrafts(UUID uuid) {
+        var manager = plugin.getSeasonManager();
+        return manager == null || uuid == null ? 0 : manager.getStats(uuid).crafts;
+    }
+
+    public int getSeasonCriticals(UUID uuid) {
+        var manager = plugin.getSeasonManager();
+        return manager == null || uuid == null ? 0 : manager.getStats(uuid).criticals;
+    }
+
+    public int getOpenCommissionCount() {
+        var manager = plugin.getCommissionManager();
+        return manager == null ? 0 : manager.getOpenCount();
+    }
+
+    /** Active crafting event IDs (empty when none are running). */
+    public List<String> getActiveEventIds() {
+        var manager = plugin.getCraftingEventManager();
+        if (manager == null) return List.of();
+        return manager.getActiveEvents().stream().map(d -> d.id).toList();
+    }
+
     /** Access to the per-recipe extended attributes (success/crit/scale/conditions). */
     public RecipeAttributesManager getRecipeAttributes() {
         return plugin.getAttributesManager();

@@ -56,7 +56,13 @@ public final class FeatureFlags {
             Map.entry("artisan-board",       true),
             Map.entry("specializations",     true),
             Map.entry("research-tree",       true),
-            Map.entry("missing-materials-helper", true)
+            Map.entry("missing-materials-helper", true),
+            // v1.4.0 — larger systems
+            Map.entry("seasons",             true),
+            Map.entry("commissions",         true),
+            Map.entry("crafting-events",     true),
+            // v1.4.0 — free GitHub Releases update notifier
+            Map.entry("update-checker",      true)
     );
 
     /**

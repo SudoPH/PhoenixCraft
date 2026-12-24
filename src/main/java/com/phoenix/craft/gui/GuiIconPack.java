@@ -103,6 +103,15 @@ public final class GuiIconPack {
         reg("batch_summary", 60164, Material.BOOK);
         reg("batch_status", 60165, Material.EXPERIENCE_BOTTLE);
         reg("batch_confirm", 60166, Material.LIME_CONCRETE);
+        // v1.4.0 — seasons / commissions / crafting events
+        reg("seasons", 60170, Material.CLOCK);
+        reg("commissions", 60171, Material.EMERALD);
+        reg("events", 60172, Material.FIREWORK_ROCKET);
+        reg("event_frenzy", 60173, Material.BLAZE_POWDER);
+        reg("season_metric", 60174, Material.COMPASS);
+        reg("seasons_empty", 60175, Material.PAPER);
+        reg("commissions_empty", 60176, Material.PAPER);
+        reg("events_empty", 60177, Material.PAPER);
     }
 
     private GuiIconPack() {}
@@ -196,6 +205,10 @@ public final class GuiIconPack {
             case "open_orders" -> "orders";
             case "open_specializations" -> "spec";
             case "open_research" -> "research";
+            case "open_seasons" -> "seasons";
+            case "open_commissions" -> "commissions";
+            case "open_events" -> "events";
+            case "seasons_metric" -> "season_metric";
             case "craft" -> "craft";
             case "craft_and_close" -> "craft_close";
             case "craft_max" -> "craft_max";

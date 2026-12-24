@@ -22,9 +22,12 @@ import com.phoenix.craft.config.FeatureFlags;
 import com.phoenix.craft.discovery.DiscoveryManager;
 import com.phoenix.craft.economy.EconomyManager;
 import com.phoenix.craft.favorites.FavoritesManager;
+import com.phoenix.craft.commissions.CommissionManager;
+import com.phoenix.craft.events.CraftingEventManager;
 import com.phoenix.craft.orders.ArtisanBoardManager;
 import com.phoenix.craft.recipes.RecipeManager;
 import com.phoenix.craft.research.ResearchManager;
+import com.phoenix.craft.seasons.SeasonManager;
 import com.phoenix.craft.specialization.SpecializationManager;
 import com.phoenix.craft.stats.StatsManager;
 import com.phoenix.craft.util.MessageManager;
@@ -113,6 +116,11 @@ public class CraftingGUIManager {
     private volatile ArtisanBoardManager artisanBoardManager;
     private volatile SpecializationManager specializationManager;
     private volatile ResearchManager researchManager;
+    private volatile SeasonManager seasonManager;
+    private volatile CommissionManager commissionManager;
+    private volatile CraftingEventManager craftingEventManager;
+    /** v1.4.0 — per-player selected leaderboard metric in the Seasons GUI. */
+    private final Map<UUID, String> seasonMetricByPlayer = new ConcurrentHashMap<>();
 
     private final NamespacedKey actionKey;
     private final NamespacedKey valueKey;
@@ -155,6 +163,9 @@ public class CraftingGUIManager {
     public void setArtisanBoardManager(ArtisanBoardManager m) { this.artisanBoardManager = m; }
     public void setSpecializationManager(SpecializationManager m) { this.specializationManager = m; }
     public void setResearchManager(ResearchManager m) { this.researchManager = m; }
+    public void setSeasonManager(SeasonManager m) { this.seasonManager = m; }
+    public void setCommissionManager(CommissionManager m) { this.commissionManager = m; }
+    public void setCraftingEventManager(CraftingEventManager m) { this.craftingEventManager = m; }
 
     /** Rebind core manager references after a config reload. */
     public void refreshCoreManagers(StatsManager stats, AchievementManager ach,
@@ -520,6 +531,8 @@ public class CraftingGUIManager {
     public static final String MENU_QUEUE        = "queue";
     public static final String MENU_RESEARCH     = "research";
     public static final String MENU_ORDERS       = "orders";
+    public static final String MENU_SEASONS      = "seasons";
+    public static final String MENU_COMMISSIONS  = "commissions";
 
     private int populateContent(Inventory inv, List<ItemStack> items) {
         int placed = 0;
@@ -921,9 +934,9 @@ public class CraftingGUIManager {
      * @since v1.2.0
      */
     private void renderDefaultMainMenuIcons(Inventory inv, Player player) {
-        // RODS (slot 21)
+        // RODS (slot 11)
         String rodsMat = plugin.getConfig().getString("gui.category-icons.rods", "FISHING_ROD");
-        inv.setItem(21, createButton(parseMaterial(rodsMat, Material.FISHING_ROD),
+        inv.setItem(11, createButton(parseMaterial(rodsMat, Material.FISHING_ROD),
                 "main-menu-rods-name",
                 List.of("main-menu-rods-lore-1", "main-menu-rods-lore-2"),
                 "category", "rod"));
@@ -933,24 +946,24 @@ public class CraftingGUIManager {
         infoPh.put("%xp_required%", String.valueOf(fishApi.getCraftingXpRequired(player.getUniqueId())));
         infoPh.put("%level%", String.valueOf(fishApi.getCraftingLevel(player.getUniqueId())));
         inv.setItem(22, createInfoButton(infoPh));
-        // BAITS (slot 23)
+        // BAITS (slot 12)
         String baitsMat = plugin.getConfig().getString("gui.category-icons.baits", "STICK");
-        inv.setItem(23, createButton(parseMaterial(baitsMat, Material.STICK),
+        inv.setItem(12, createButton(parseMaterial(baitsMat, Material.STICK),
                 "main-menu-baits-name",
                 List.of("main-menu-baits-lore-1", "main-menu-baits-lore-2"),
                 "category", "bait"));
-        // STATS (slot 30)
+        // STATS (slot 31)
         if (statsManager != null && statsManager.isEnabled()) {
             String statsMat = plugin.getConfig().getString("gui.buttons.stats", "BOOK");
-            inv.setItem(30, createButton(parseMaterial(statsMat, Material.BOOK),
+            inv.setItem(31, createButton(parseMaterial(statsMat, Material.BOOK),
                     "main-menu-stats-name",
                     List.of("main-menu-stats-lore-1", "main-menu-stats-lore-2"),
                     "open_stats", "none"));
         }
-        // RECIPES (slot 31)
+        // RECIPES (slot 33)
         if (recipeManager != null && recipeManager.isEnabled()) {
             String recipesMat = plugin.getConfig().getString("gui.buttons.recipes", "WRITTEN_BOOK");
-            inv.setItem(31, createButton(parseMaterial(recipesMat, Material.WRITTEN_BOOK),
+            inv.setItem(33, createButton(parseMaterial(recipesMat, Material.WRITTEN_BOOK),
                     "main-menu-recipes-name",
                     List.of("main-menu-recipes-lore-1", "main-menu-recipes-lore-2"),
                     "open_recipes", "none"));
@@ -1822,9 +1835,12 @@ public class CraftingGUIManager {
                                        int baseXp, boolean silent) {
         if (outcomeManager == null || !FeatureFlags.isEnabled(plugin, "critical-success"))
             return CritOutcome.NONE;
-        // v1.3.0 — Rodsmith adds crit chance on rod recipes.
+        // v1.3.0 — Rodsmith adds crit chance on rod recipes; v1.4.0 events add global crit bonus.
         double critBonus = (specializationManager != null && specializationManager.isEnabled())
                 ? specializationManager.critBonus(player.getUniqueId(), recipe) : 0.0;
+        if (craftingEventManager != null && craftingEventManager.isEnabled()) {
+            critBonus += craftingEventManager.getActiveCritBonus();
+        }
         if (baseCrafts <= 0 || !outcomeManager.rollCrit(recipe.id(), critBonus)) return CritOutcome.NONE;
         int extra = outcomeManager.critExtraResultCount(recipe.id(), baseCrafts);
         int bonusXp = outcomeManager.critBonusXp(recipe.id(), baseXp);
@@ -1887,6 +1903,29 @@ public class CraftingGUIManager {
             }
         }
         return bonus;
+    }
+
+    /** v1.4.0 — active crafting-event XP bonus (percentage of base XP). */
+    private int applyEventXp(Player player, CraftRecipe recipe, int baseXp) {
+        if (craftingEventManager == null || !craftingEventManager.isEnabled() || baseXp <= 0) return 0;
+        double pct = craftingEventManager.getActiveXpBonusPercent();
+        if (pct <= 0) return 0;
+        int bonus = (int) Math.round(baseXp * (pct / 100.0));
+        if (bonus > 0) {
+            try {
+                fishApi.addCraftingXp(player, bonus);
+            } catch (Throwable t) {
+                plugin.getLogger().warning("Failed to award event XP to " + player.getName()
+                        + ": " + t.getMessage());
+            }
+        }
+        return bonus;
+    }
+
+    private void tryEventBlueprintDrop(Player player) {
+        if (craftingEventManager != null && craftingEventManager.isEnabled()) {
+            craftingEventManager.tryBlueprintDrop(player);
+        }
     }
 
     /** v1.3.0 — Baitmaster extra yield + material-save refund on bait recipes. */
@@ -2661,14 +2700,16 @@ public class CraftingGUIManager {
 
         int baseXp = recipe.xpReward();
         int specXp = applySpecializationXp(player, recipe, baseXp);
+        int eventXp = applyEventXp(player, recipe, baseXp);
         CritOutcome crit = applyCritIfAny(player, recipe, 1, baseXp, silent);
         int critBonusXp = crit.bonusXp();
         applyBaitmasterSuccess(player, recipe, 1);
+        tryEventBlueprintDrop(player);
 
         if (!silent) {
             Map<String, String> ph = new HashMap<>();
             ph.put("%item%", describeItem(recipe.resultItem()));
-            ph.put("%xp%", String.valueOf(baseXp + specXp));
+            ph.put("%xp%", String.valueOf(baseXp + specXp + eventXp));
             if (NotificationHelper.shouldSendCraftSuccessChat(plugin)) {
                 player.sendMessage(messages.getMessageRaw("craft-success-single", true, ph));
             }
@@ -2676,7 +2717,7 @@ public class CraftingGUIManager {
             spawnSuccessParticles(player, 1);
         }
         lastCraftTimestamps.put(uuid, System.currentTimeMillis());
-        int totalXp = baseXp + critBonusXp + specXp;
+        int totalXp = baseXp + critBonusXp + specXp + eventXp;
         recordCraftAndCheckAchievements(player, recipe, 1, totalXp, crit.critical());
         fireCraftComplete(player, recipe, 1, totalXp, crit.critical());
 
@@ -2785,15 +2826,17 @@ public class CraftingGUIManager {
         switch (bulkResult.result()) {
             case SUCCESS -> {
                 int specXp = applySpecializationXp(player, recipe, bulkResult.xpAwarded());
+                int eventXp = applyEventXp(player, recipe, bulkResult.xpAwarded());
                 CritOutcome crit = applyCritIfAny(player, recipe, bulkResult.craftedCount(),
                         bulkResult.xpAwarded(), false);
                 int critBonusXp = crit.bonusXp();
                 applyBaitmasterSuccess(player, recipe, bulkResult.craftedCount());
-                int totalXp = bulkResult.xpAwarded() + critBonusXp + specXp;
+                tryEventBlueprintDrop(player);
+                int totalXp = bulkResult.xpAwarded() + critBonusXp + specXp + eventXp;
                 Map<String, String> ph = new HashMap<>();
                 ph.put("%count%", String.valueOf(bulkResult.craftedCount()));
                 ph.put("%item%", describeItem(recipe.resultItem()));
-                ph.put("%xp%", String.valueOf(bulkResult.xpAwarded() + specXp));
+                ph.put("%xp%", String.valueOf(bulkResult.xpAwarded() + specXp + eventXp));
                 if (NotificationHelper.shouldSendCraftSuccessChat(plugin)) {
                     player.sendMessage(messages.getMessageRaw("craft-success-bulk", true, ph));
                 }
@@ -2873,6 +2916,13 @@ public class CraftingGUIManager {
         // v1.3.0 — feed the Artisan Board (daily / weekly orders)
         if (artisanBoardManager != null && artisanBoardManager.isEnabled()) {
             artisanBoardManager.recordCraft(player, recipe, craftedCount, critical);
+        }
+        // v1.4.0 — seasons leaderboards + commission fulfilment
+        if (seasonManager != null && seasonManager.isEnabled()) {
+            seasonManager.recordCraft(player, recipe, craftedCount, xpAwarded, critical);
+        }
+        if (commissionManager != null && commissionManager.isEnabled()) {
+            commissionManager.recordCraft(player, recipe, craftedCount);
         }
         // Faz 0.6.0: Discovery bonus XP check — award silently, notification
         // is handled by DiscoveryManager itself (title + chat)
@@ -4891,5 +4941,369 @@ public class CraftingGUIManager {
         ph.put("%recipe%", recipeId);
         player.sendMessage(messages.getMessage(now ? "research-tracked" : "research-untracked", true, ph));
         openResearchTree(player, recipeId);
+    }
+
+    // =====================================================================
+    //  v1.4.0 — CRAFTING SEASONS / LEADERBOARDS
+    // =====================================================================
+
+    private static String formatCountdown(long totalSeconds) {
+        if (totalSeconds < 0) totalSeconds = 0;
+        long d = totalSeconds / 86400;
+        long h = (totalSeconds % 86400) / 3600;
+        long m = (totalSeconds % 3600) / 60;
+        long sec = totalSeconds % 60;
+        if (d > 0) return d + "d " + h + "h " + m + "m";
+        if (h > 0) return h + "h " + m + "m";
+        if (m > 0) return m + "m " + sec + "s";
+        return sec + "s";
+    }
+
+    private static String nextMetric(String metric) {
+        if ("xp".equals(metric)) return "crafts";
+        if ("crafts".equals(metric)) return "criticals";
+        return "xp";
+    }
+
+    public void openSeasonsMenu(Player player) {
+        if (seasonManager == null || !seasonManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("seasons-disabled", true));
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        String metric = seasonMetricByPlayer.computeIfAbsent(uuid, k -> seasonManager.getRankingMetric());
+        String season = seasonManager.getSeasonKey() == null ? "?" : seasonManager.getSeasonKey();
+        int limit = Math.max(1, Math.min(getContentSlotsPerPage(),
+                plugin.getConfig().getInt("seasons.leaderboard-top", 10)));
+
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("seasons-title", Map.of("%season%", season)));
+        fillChrome54(inv);
+
+        List<UUID> top = seasonManager.getTopUuids(metric, limit);
+        List<ItemStack> icons = new ArrayList<>();
+        int rank = 1;
+        for (UUID target : top) {
+            SeasonManager.SeasonStats ss = seasonManager.getStats(target);
+            int value = seasonManager.getValue(ss, metric);
+            if (value <= 0) continue;
+            org.bukkit.OfflinePlayer offline = Bukkit.getOfflinePlayer(target);
+            String name = offline.getName();
+            if (name == null) name = target.toString().substring(0, 8);
+
+            ItemStack icon = new ItemStack(Material.PLAYER_HEAD);
+            ItemMeta meta = icon.getItemMeta();
+            if (meta instanceof org.bukkit.inventory.meta.SkullMeta skull) {
+                skull.setOwningPlayer(offline);
+                meta = skull;
+            }
+            if (meta == null) continue;
+            Map<String, String> namePh = new HashMap<>();
+            namePh.put("%rank%", String.valueOf(rank));
+            namePh.put("%player%", name);
+            meta.displayName(messages.getMessage("seasons-entry-name", namePh));
+
+            List<Component> lore = new ArrayList<>();
+            String metricLabel = messages.getPlainMessage("seasons-metric-" + metric);
+            lore.add(messages.getMessage("seasons-entry-metric-line", Map.of(
+                    "%metric%", metricLabel, "%value%", String.valueOf(value))));
+            lore.add(messages.getMessage("seasons-entry-xp", Map.of("%xp%", String.valueOf(ss.xp))));
+            lore.add(messages.getMessage("seasons-entry-crafts", Map.of("%crafts%", String.valueOf(ss.crafts))));
+            lore.add(messages.getMessage("seasons-entry-criticals", Map.of("%criticals%", String.valueOf(ss.criticals))));
+            if (target.equals(uuid)) lore.add(messages.getMessage("seasons-entry-you"));
+            meta.lore(lore);
+            meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
+            meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            icon.setItemMeta(meta);
+            icons.add(icon);
+            rank++;
+        }
+
+        if (icons.isEmpty()) {
+            inv.setItem(22, withIcon(createButton(Material.PAPER, "seasons-empty-name",
+                    List.of("seasons-empty-lore"), "none", "none"), "seasons_empty"));
+        } else {
+            populateContent(inv, icons);
+        }
+
+        // slot 45: metric cycle button
+        String metricLabel = messages.getPlainMessage("seasons-metric-" + metric);
+        inv.setItem(slotInfoLeft, createButton(Material.COMPASS, "seasons-metric-btn-name",
+                List.of("seasons-metric-btn-lore"), "seasons_metric",
+                Map.of("%metric%", metricLabel), "none"));
+
+        // slot 53: season info + personal stats
+        ItemStack info = new ItemStack(Material.CLOCK);
+        ItemMeta infoMeta = info.getItemMeta();
+        if (infoMeta != null) {
+            infoMeta.displayName(messages.getMessage("seasons-info-name"));
+            SeasonManager.SeasonStats mine = seasonManager.getStats(uuid);
+            int myRank = seasonManager.getPlayerRank(uuid, metric);
+            List<Component> lore = new ArrayList<>();
+            lore.add(messages.getMessage("seasons-info-season", Map.of("%season%", season)));
+            lore.add(messages.getMessage("seasons-info-mode", Map.of("%mode%",
+                    messages.getPlainMessage("seasons-mode-" + seasonManager.getMode()))));
+            lore.add(messages.getMessage("seasons-info-time-left", Map.of("%time%",
+                    formatCountdown(seasonManager.getSecondsUntilReset()))));
+            lore.add(Component.empty());
+            lore.add(messages.getMessage("seasons-info-your-rank", Map.of("%rank%",
+                    myRank <= 0 ? "-" : String.valueOf(myRank))));
+            lore.add(messages.getMessage("seasons-info-your-xp", Map.of("%xp%", String.valueOf(mine.xp))));
+            lore.add(messages.getMessage("seasons-info-your-crafts", Map.of("%crafts%", String.valueOf(mine.crafts))));
+            lore.add(messages.getMessage("seasons-info-your-criticals", Map.of("%criticals%", String.valueOf(mine.criticals))));
+            infoMeta.lore(lore);
+            infoMeta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
+            infoMeta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            GuiIconPack.apply(plugin, info, infoMeta, "seasons");
+            info.setItemMeta(infoMeta);
+        }
+        inv.setItem(slotInfoRight, info);
+
+        renderActionBar54(inv, player, MENU_SEASONS, null, 0, 1, false, false, null);
+        openGui(player, inv);
+    }
+
+    public void setSeasonMetric(Player player, String metric) {
+        if (player == null || metric == null) return;
+        String m = metric.trim().toLowerCase(Locale.ROOT);
+        if (m.equals("xp") || m.equals("crafts") || m.equals("criticals")) {
+            seasonMetricByPlayer.put(player.getUniqueId(), m);
+        }
+    }
+
+    public void handleSeasonMetricCycle(Player player) {
+        if (seasonManager == null || !seasonManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("seasons-disabled", true));
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        String current = seasonMetricByPlayer.computeIfAbsent(uuid, k -> seasonManager.getRankingMetric());
+        String next = nextMetric(current);
+        seasonMetricByPlayer.put(uuid, next);
+        player.sendMessage(messages.getMessage("seasons-metric-changed", true,
+                Map.of("%metric%", messages.getPlainMessage("seasons-metric-" + next))));
+        openSeasonsMenu(player);
+    }
+
+    // =====================================================================
+    //  v1.4.0 — PLAYER COMMISSION BOARD
+    // =====================================================================
+
+    private int getContentSlotsPerPage() {
+        return contentSlotsPerPage;
+    }
+
+    public void openCommissionsMenu(Player player) {
+        openCommissionsMenu(player, 0);
+    }
+
+    public void openCommissionsMenu(Player player, int page) {
+        if (commissionManager == null || !commissionManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("commissions-disabled", true));
+            return;
+        }
+        List<CommissionManager.Commission> all = commissionManager.getAll();
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("commissions-title", Map.of("%count%", String.valueOf(all.size()))));
+        fillChrome54(inv);
+
+        if (all.isEmpty()) {
+            inv.setItem(22, withIcon(createButton(Material.PAPER, "commissions-empty-name",
+                    List.of("commissions-empty-lore"), "none", "none"), "commissions_empty"));
+            renderActionBar54(inv, player, MENU_COMMISSIONS, null, 0, 1, false, false, null);
+            openGui(player, inv);
+            return;
+        }
+
+        int itemsPerPage = getItemsPerPage();
+        int totalPages = Math.max(1, (int) Math.ceil((double) all.size() / itemsPerPage));
+        if (page < 0) page = 0;
+        if (page >= totalPages) page = totalPages - 1;
+        int start = page * itemsPerPage;
+        int end = Math.min(start + itemsPerPage, all.size());
+        long now = System.currentTimeMillis();
+        UUID viewer = player.getUniqueId();
+
+        List<ItemStack> icons = new ArrayList<>();
+        for (int i = start; i < end; i++) {
+            CommissionManager.Commission c = all.get(i);
+            CraftRecipe recipe = fishApi.getCraftingRecipe(c.recipeId);
+            ItemStack icon = recipe != null && recipe.resultItem() != null
+                    ? recipe.resultItem().clone() : new ItemStack(Material.PAPER);
+            ItemMeta meta = icon.getItemMeta();
+            if (meta == null) continue;
+
+            List<Component> lore = new ArrayList<>(meta.lore() != null ? meta.lore() : List.of());
+            lore.add(Component.empty());
+            lore.add(messages.getMessage("commissions-card-poster", Map.of("%poster%", c.posterName)));
+            lore.add(messages.getMessage("commissions-card-count", Map.of(
+                    "%count%", String.valueOf(c.count), "%recipe%", c.recipeId)));
+            lore.add(messages.getMessage("commissions-card-reward", Map.of(
+                    "%reward%", String.format(Locale.US, "%.2f", c.reward),
+                    "%payout%", String.format(Locale.US, "%.2f", commissionManager.getPayout(c.reward)))));
+            if (c.claimedBy != null) {
+                lore.add(messages.getMessage("commissions-card-progress", Map.of(
+                        "%progress%", String.valueOf(Math.min(c.progress, c.count)),
+                        "%count%", String.valueOf(c.count))));
+            }
+            boolean isPoster = viewer.equals(c.posterUuid);
+            boolean isClaimer = viewer.equals(c.claimedBy);
+            if (isPoster) {
+                lore.add(messages.getMessage("commissions-status-poster"));
+                if (c.claimedBy == null) lore.add(messages.getMessage("commissions-hint-cancel"));
+                else lore.add(messages.getMessage("commissions-status-claimed-by",
+                        Map.of("%player%", c.claimedByName == null ? "???" : c.claimedByName)));
+            } else if (isClaimer) {
+                lore.add(messages.getMessage("commissions-status-yours"));
+                lore.add(messages.getMessage("commissions-hint-abandon"));
+            } else if (c.claimedBy == null) {
+                lore.add(messages.getMessage("commissions-status-open"));
+                lore.add(messages.getMessage("commissions-hint-claim"));
+            } else {
+                lore.add(messages.getMessage("commissions-status-claimed-by",
+                        Map.of("%player%", c.claimedByName == null ? "???" : c.claimedByName)));
+            }
+            long remaining = Math.max(0L, (c.expiresAt - now) / 1000L);
+            lore.add(messages.getMessage("commissions-card-expires", Map.of("%time%", formatCountdown(remaining))));
+
+            meta.lore(lore);
+            meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "commission_click");
+            meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, c.id.toString());
+            icon.setItemMeta(meta);
+            icons.add(icon);
+        }
+        populateContent(inv, icons);
+        renderActionBar54(inv, player, MENU_COMMISSIONS, null, page, totalPages, false, false, null);
+        openGui(player, inv);
+    }
+
+    public void handleCommissionClick(Player player, String idStr) {
+        if (commissionManager == null || !commissionManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("commissions-disabled", true));
+            return;
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(idStr);
+        } catch (Exception e) {
+            player.sendMessage(messages.getMessage("commissions-not-found", true));
+            return;
+        }
+        CommissionManager.Commission c = commissionManager.get(id);
+        if (c == null) {
+            player.sendMessage(messages.getMessage("commissions-not-found", true));
+            openCommissionsMenu(player, 0);
+            return;
+        }
+        UUID viewer = player.getUniqueId();
+        String err;
+        if (viewer.equals(c.posterUuid)) {
+            err = commissionManager.cancel(player, id);
+            if (err == null) {
+                player.sendMessage(messages.getMessage("commissions-cancelled", true,
+                        Map.of("%reward%", String.format(Locale.US, "%.2f", c.reward))));
+            } else {
+                player.sendMessage(messages.getMessage(err, true));
+            }
+        } else if (viewer.equals(c.claimedBy)) {
+            err = commissionManager.abandon(player, id);
+            player.sendMessage(messages.getMessage(err == null ? "commissions-abandoned" : err, true));
+        } else if (c.claimedBy == null) {
+            err = commissionManager.claim(player, id);
+            if (err == null) {
+                player.sendMessage(messages.getMessage("commissions-claimed", true, Map.of(
+                        "%recipe%", c.recipeId,
+                        "%count%", String.valueOf(c.count),
+                        "%payout%", String.format(Locale.US, "%.2f", commissionManager.getPayout(c.reward)))));
+            } else {
+                player.sendMessage(messages.getMessage(err, true));
+            }
+        } else {
+            player.sendMessage(messages.getMessage("commissions-already-claimed", true));
+        }
+        openCommissionsMenu(player, 0);
+    }
+
+    // =====================================================================
+    //  v1.4.0 — SCHEDULED CRAFTING EVENTS
+    // =====================================================================
+
+    public void openEventsMenu(Player player) {
+        if (craftingEventManager == null || !craftingEventManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("events-disabled", true));
+            return;
+        }
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("events-title"));
+        fillChrome54(inv);
+
+        long now = System.currentTimeMillis();
+        List<CraftingEventManager.EventDef> defs = craftingEventManager.getEvents();
+        List<ItemStack> icons = new ArrayList<>();
+        for (CraftingEventManager.EventDef def : defs) {
+            boolean active = craftingEventManager.isActive(def, now);
+            ItemStack icon = new ItemStack(def.material);
+            ItemMeta meta = icon.getItemMeta();
+            if (meta == null) continue;
+            meta.displayName(miniMessage.deserialize(def.displayName));
+            List<Component> lore = new ArrayList<>();
+            if (active) {
+                lore.add(messages.getMessage("events-card-status-active", Map.of("%time%",
+                        formatCountdown(craftingEventManager.getTimeUntilEndMillis(def, now) / 1000L))));
+            } else {
+                lore.add(messages.getMessage("events-card-status-upcoming", Map.of("%time%",
+                        formatCountdown(craftingEventManager.getTimeUntilStartMillis(def, now) / 1000L))));
+            }
+            lore.add(messages.getMessage("events-card-duration", Map.of(
+                    "%duration%", String.valueOf(def.durationMinutes),
+                    "%interval%", String.valueOf(def.intervalMinutes))));
+            if (def.xpBonusPercent > 0) {
+                lore.add(messages.getMessage("events-card-xp",
+                        Map.of("%percent%", formatPercent(def.xpBonusPercent))));
+            }
+            if (def.critBonus > 0) {
+                lore.add(messages.getMessage("events-card-crit",
+                        Map.of("%percent%", formatPercent(def.critBonus * 100.0))));
+            }
+            if (def.feeDiscountPercent > 0) {
+                lore.add(messages.getMessage("events-card-fee",
+                        Map.of("%percent%", formatPercent(def.feeDiscountPercent))));
+            }
+            if (def.blueprintDropChance > 0 && !def.blueprintPool.isEmpty()) {
+                lore.add(messages.getMessage("events-card-blueprint",
+                        Map.of("%chance%", formatPercent(def.blueprintDropChance * 100.0))));
+            }
+            meta.lore(lore);
+            meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
+            meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            if ("event_frenzy".equals(def.id)) {
+                GuiIconPack.apply(plugin, icon, meta, "event_frenzy");
+            } else if ("events".equals(def.id)) {
+                GuiIconPack.apply(plugin, icon, meta, "events");
+            }
+            icon.setItemMeta(meta);
+            icons.add(icon);
+        }
+        if (icons.isEmpty()) {
+            inv.setItem(22, withIcon(createButton(Material.PAPER, "events-empty-name",
+                    List.of("events-empty-lore"), "none", "none"), "events_empty"));
+        } else {
+            populateContent(inv, icons);
+        }
+        renderActionBar54(inv, player, "events", null, 0, 1, false, false, null);
+        openGui(player, inv);
+    }
+
+    private static String formatPercent(double pct) {
+        if (Math.abs(pct - Math.rint(pct)) < 0.0001) {
+            return String.format(Locale.ROOT, "%.0f", pct);
+        }
+        return String.format(Locale.ROOT, "%.1f", pct);
     }
 }
