@@ -14,9 +14,10 @@ public class CraftTabCompleter implements TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
             "rods", "rod", "baits", "bait", "stats", "achievements",
             "search", "recipes", "craftbook", "rent", "blackmarket",
-            "table", "queue", "coop", "sell", "help");
+            "table", "queue", "coop", "orders", "spec", "tree", "sell", "help");
 
-    private static final List<String> QUEUE_ACTIONS = List.of("add", "cancel");
+    private static final List<String> QUEUE_ACTIONS = List.of(
+            "add", "cancel", "pause", "resume", "repeat", "reorder");
     private static final List<String> COOP_ACTIONS = List.of("host", "join", "contribute", "craft", "cancel", "leave");
 
     @Override

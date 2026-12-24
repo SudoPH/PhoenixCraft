@@ -1,11 +1,13 @@
 package com.phoenix.craft.discovery;
 
 import com.phoenix.craft.PhoenixCraft;
+import com.phoenix.craft.api.event.RecipeDiscoverEvent;
 import com.phoenix.craft.util.MessageManager;
 import com.phoenix.craft.util.NotificationHelper;
 import com.phoenix.fish.api.CraftRecipe;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
+import org.bukkit.Bukkit;
 import org.bukkit.Sound;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -116,6 +118,13 @@ public class DiscoveryManager {
         return set != null ? set.size() : 0;
     }
 
+    /** Immutable snapshot of the recipe IDs this player has discovered. */
+    public Set<String> getDiscovered(UUID uuid) {
+        if (!isEnabled() || uuid == null) return Set.of();
+        Set<String> set = discovered.get(uuid);
+        return set == null ? Set.of() : Set.copyOf(set);
+    }
+
     /**
      * Check if this is the player's first craft of this recipe.
      * If so, return the bonus XP to award and notify the player.
@@ -135,6 +144,10 @@ public class DiscoveryManager {
 
         int bonusXp = calculateBonusXp(recipe);
         if (bonusXp > 0) notifyDiscovery(player, recipe, bonusXp);
+        try {
+            Bukkit.getPluginManager().callEvent(new RecipeDiscoverEvent(player, recipe, bonusXp));
+        } catch (Throwable ignored) {
+        }
         return bonusXp;
     }
 

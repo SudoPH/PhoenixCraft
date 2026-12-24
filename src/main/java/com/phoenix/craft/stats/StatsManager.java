@@ -96,6 +96,7 @@ public class StatsManager {
 
                 PlayerStats stats = new PlayerStats();
                 stats.totalCrafts = sec.getInt("total-crafts", 0);
+                stats.totalCriticals = sec.getInt("total-criticals", 0);
                 stats.totalXpEarned = sec.getInt("total-xp", 0);
                 stats.firstCraftTimestamp = sec.getLong("first-craft", 0L);
                 stats.lastCraftTimestamp = sec.getLong("last-craft", 0L);
@@ -130,6 +131,7 @@ public class StatsManager {
             PlayerStats stats = entry.getValue();
 
             cfg.set("players." + uuidStr + ".total-crafts", stats.totalCrafts);
+            cfg.set("players." + uuidStr + ".total-criticals", stats.totalCriticals);
             cfg.set("players." + uuidStr + ".total-xp", stats.totalXpEarned);
             cfg.set("players." + uuidStr + ".first-craft", stats.firstCraftTimestamp);
             cfg.set("players." + uuidStr + ".last-craft", stats.lastCraftTimestamp);
@@ -194,6 +196,17 @@ public class StatsManager {
         // Faz 0.9.0: do NOT save here — auto-save timer handles it
     }
 
+    /**
+     * Record a critical success (F5) for the player. Called once per crit roll.
+     * v1.2.1 — exposes the "critical successes" metric for PlaceholderAPI.
+     */
+    public void recordCritical(UUID uuid, int count) {
+        if (!isEnabled() || uuid == null || count <= 0) return;
+        PlayerStats stats = cache.computeIfAbsent(uuid, k -> new PlayerStats());
+        stats.totalCriticals += count;
+        dirty = true;
+    }
+
     // =====================================================================
     //  Queries
     // =====================================================================
@@ -246,6 +259,8 @@ public class StatsManager {
      */
     public static class PlayerStats {
         public int totalCrafts = 0;
+        /** v1.2.1 — number of critical successes rolled. */
+        public int totalCriticals = 0;
         public int totalXpEarned = 0;
         public long firstCraftTimestamp = 0L;
         public long lastCraftTimestamp = 0L;

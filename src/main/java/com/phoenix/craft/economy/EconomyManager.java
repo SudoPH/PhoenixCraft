@@ -26,6 +26,8 @@ public class EconomyManager {
 
     private final PhoenixCraft plugin;
     private final PhoenixFishAPI fishApi;
+    /** v1.3.0 — per-player fee discount percent provider (e.g. Artisan spec). */
+    private volatile java.util.function.Function<UUID, Double> feeDiscountPercentProvider;
 
     public EconomyManager(PhoenixCraft plugin, PhoenixFishAPI fishApi) {
         this.plugin = plugin;
@@ -60,6 +62,27 @@ public class EconomyManager {
         return plugin.getConfig().getDouble("economy.default-fee", 0.0);
     }
 
+    /** v1.3.0 — register a per-player discount provider (percent 0-100). */
+    public void setFeeDiscountPercentProvider(java.util.function.Function<UUID, Double> provider) {
+        this.feeDiscountPercentProvider = provider;
+    }
+
+    /** Effective fee for a player, applying any specialization discount. */
+    public double getFee(CraftRecipe recipe, UUID uuid) {
+        double fee = getFee(recipe);
+        if (fee <= 0 || uuid == null) return fee;
+        var provider = feeDiscountPercentProvider;
+        if (provider == null) return fee;
+        try {
+            Double pct = provider.apply(uuid);
+            if (pct == null || pct <= 0) return fee;
+            double discounted = fee * (1.0 - Math.min(100.0, pct) / 100.0);
+            return Math.max(0.0, discounted);
+        } catch (Throwable ignored) {
+            return fee;
+        }
+    }
+
     /**
      * Get the crafting fee for a recipe.
      * Returns 0 if economy is disabled or the recipe has no fee.
@@ -84,12 +107,23 @@ public class EconomyManager {
         }
     }
 
+    /** v1.3.0 — bulk fee with per-player discount applied. */
+    public double calculateBulkFee(CraftRecipe recipe, int count, UUID uuid) {
+        if (!isEnabled()) return 0.0;
+        double perUnit = getFee(recipe, uuid);
+        if (getChargePerItemInBulkConfig()) {
+            return perUnit * count;
+        } else {
+            return perUnit;
+        }
+    }
+
     /**
      * Check if the player can afford the fee for a single craft.
      */
     public boolean canAfford(UUID uuid, CraftRecipe recipe) {
         if (!isEnabled()) return true;
-        double fee = getFee(recipe);
+        double fee = getFee(recipe, uuid);
         if (fee <= 0) return true;
         double balance = fishApi.getBalance(uuid);
         return balance >= fee;
@@ -100,7 +134,7 @@ public class EconomyManager {
      */
     public boolean canAffordBulk(UUID uuid, CraftRecipe recipe, int count) {
         if (!isEnabled()) return true;
-        double totalFee = calculateBulkFee(recipe, count);
+        double totalFee = calculateBulkFee(recipe, count, uuid);
         if (totalFee <= 0) return true;
         double balance = fishApi.getBalance(uuid);
         return balance >= totalFee;
@@ -112,7 +146,7 @@ public class EconomyManager {
      */
     public boolean chargeFee(UUID uuid, CraftRecipe recipe) {
         if (!isEnabled()) return true;
-        double fee = getFee(recipe);
+        double fee = getFee(recipe, uuid);
         if (fee <= 0) return true;
         boolean ok = fishApi.withdrawPlayer(uuid, fee);
         if (!ok) {
@@ -129,7 +163,7 @@ public class EconomyManager {
      */
     public boolean chargeBulkFee(UUID uuid, CraftRecipe recipe, int count) {
         if (!isEnabled()) return true;
-        double totalFee = calculateBulkFee(recipe, count);
+        double totalFee = calculateBulkFee(recipe, count, uuid);
         if (totalFee <= 0) return true;
         boolean ok = fishApi.withdrawPlayer(uuid, totalFee);
         if (!ok) {

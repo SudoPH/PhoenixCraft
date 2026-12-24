@@ -1,6 +1,7 @@
 package com.phoenix.craft.rental;
 
 import com.phoenix.craft.PhoenixCraft;
+import com.phoenix.craft.api.event.RentalCompleteEvent;
 import com.phoenix.craft.util.MessageManager;
 import com.phoenix.fish.api.PhoenixFishAPI;
 import org.bukkit.Bukkit;
@@ -288,6 +289,13 @@ public class RentalManager {
         offers.remove(found.offerId);
         dirty = true;
         save();
+
+        try {
+            Bukkit.getPluginManager().callEvent(new RentalCompleteEvent(
+                    renter, found.ownerUuid, found.ownerName, found.recipeId,
+                    found.price, found.durationMinutes, expiresAt));
+        } catch (Throwable ignored) {
+        }
 
         Player ownerOnline = Bukkit.getPlayer(found.ownerUuid);
         if (ownerOnline != null && ownerOnline.isOnline()) {

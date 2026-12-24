@@ -49,7 +49,14 @@ public final class FeatureFlags {
             Map.entry("crafting-queue",      true),
             Map.entry("crafting-coop",       true),
             Map.entry("recipe-decay",        false),
-            Map.entry("crafting-animation",  true)
+            Map.entry("crafting-animation",  true),
+            // v1.2.1 — PlaceholderAPI bridge (soft dependency)
+            Map.entry("placeholderapi",      true),
+            // v1.3.0 — player experience systems
+            Map.entry("artisan-board",       true),
+            Map.entry("specializations",     true),
+            Map.entry("research-tree",       true),
+            Map.entry("missing-materials-helper", true)
     );
 
     /**
@@ -74,7 +81,9 @@ public final class FeatureFlags {
             Map.entry("success-rate-display",     true),
             Map.entry("batch-crafting-button",    true),
             Map.entry("dynamic-scaling-display",  true),
-            Map.entry("coop-crafting-button",     false)
+            Map.entry("coop-crafting-button",     false),
+            // v1.3.0 — optional combined GUI icon pack (CMD range 60000-60999)
+            Map.entry("icon-pack",                true)
     );
 
     /**

@@ -2,6 +2,10 @@ package com.phoenix.craft.gui;
 
 import com.phoenix.craft.PhoenixCraft;
 import com.phoenix.craft.achievements.AchievementManager;
+import com.phoenix.craft.api.event.BlackMarketPurchaseEvent;
+import com.phoenix.craft.api.event.CraftCompleteEvent;
+import com.phoenix.craft.api.event.CraftFailEvent;
+import com.phoenix.craft.api.event.CraftStartEvent;
 import com.phoenix.craft.attributes.RecipeAttributesManager;
 import com.phoenix.craft.batch.BatchPreviewManager;
 import com.phoenix.craft.blackmarket.BlackMarketManager;
@@ -18,7 +22,10 @@ import com.phoenix.craft.config.FeatureFlags;
 import com.phoenix.craft.discovery.DiscoveryManager;
 import com.phoenix.craft.economy.EconomyManager;
 import com.phoenix.craft.favorites.FavoritesManager;
+import com.phoenix.craft.orders.ArtisanBoardManager;
 import com.phoenix.craft.recipes.RecipeManager;
+import com.phoenix.craft.research.ResearchManager;
+import com.phoenix.craft.specialization.SpecializationManager;
 import com.phoenix.craft.stats.StatsManager;
 import com.phoenix.craft.util.MessageManager;
 import com.phoenix.craft.util.NotificationHelper;
@@ -103,12 +110,25 @@ public class CraftingGUIManager {
     private volatile CraftingAnimationManager animationManager;
     private volatile TabsManager tabsManager;
     private volatile com.phoenix.craft.rental.RentalManager rentalManager;
+    private volatile ArtisanBoardManager artisanBoardManager;
+    private volatile SpecializationManager specializationManager;
+    private volatile ResearchManager researchManager;
 
     private final NamespacedKey actionKey;
     private final NamespacedKey valueKey;
 
     /** Per-player craft cooldown timestamps (config-driven). */
     private final Map<UUID, Long> craftCooldowns = new ConcurrentHashMap<>();
+
+    /**
+     * v1.3.0 — snapshots of GUI inventories taken right before opening them.
+     * PhoenixFish's ItemFixer rewrites FISHING_ROD items on InventoryOpenEvent
+     * (it treats every custom CHEST-type GUI as a container), which replaces
+     * PhoenixCraft button names/lore — e.g. the RODS button became "Old Rod".
+     * We restore the exact snapshot at MONITOR priority after ItemFixer ran.
+     * Keyed by identity because Inventory implementations may share equals().
+     */
+    private final Map<Inventory, ItemStack[]> pendingOpenSnapshots = new java.util.IdentityHashMap<>();
 
     /** Per-player last successful craft timestamp. */
     private final Map<UUID, Long> lastCraftTimestamps = new ConcurrentHashMap<>();
@@ -132,6 +152,9 @@ public class CraftingGUIManager {
     public void setAnimationManager(CraftingAnimationManager m) { this.animationManager = m; }
     public void setTabsManager(TabsManager m) { this.tabsManager = m; }
     public void setRentalManager(com.phoenix.craft.rental.RentalManager m) { this.rentalManager = m; }
+    public void setArtisanBoardManager(ArtisanBoardManager m) { this.artisanBoardManager = m; }
+    public void setSpecializationManager(SpecializationManager m) { this.specializationManager = m; }
+    public void setResearchManager(ResearchManager m) { this.researchManager = m; }
 
     /** Rebind core manager references after a config reload. */
     public void refreshCoreManagers(StatsManager stats, AchievementManager ach,
@@ -145,6 +168,43 @@ public class CraftingGUIManager {
         this.discoveryManager = discovery;
         this.blackMarketManager = bm;
         this.favoritesManager = fav;
+    }
+
+    /**
+     * Open a PhoenixCraft GUI after snapshotting its contents so
+     * {@link #restoreOpenSnapshot(Inventory)} can undo any inventory-open
+     * mutation made by other plugins (notably PhoenixFish's ItemFixer).
+     */
+    public void openGui(Player player, Inventory inv) {
+        if (player == null || inv == null) return;
+        ItemStack[] contents = inv.getContents();
+        ItemStack[] snapshot = new ItemStack[contents.length];
+        for (int i = 0; i < contents.length; i++) {
+            snapshot[i] = contents[i] == null ? null : contents[i].clone();
+        }
+        pendingOpenSnapshots.put(inv, snapshot);
+        try {
+            player.openInventory(inv);
+        } finally {
+            pendingOpenSnapshots.remove(inv);
+        }
+    }
+
+    /**
+     * Restore the pre-open snapshot of a PhoenixCraft GUI. Called from an
+     * InventoryOpenEvent listener at MONITOR priority (after PhoenixFish's
+     * NORMAL-priority ItemFixer) so our button names, lore and PDC survive.
+     */
+    public void restoreOpenSnapshot(Inventory inv) {
+        if (inv == null) return;
+        ItemStack[] snapshot = pendingOpenSnapshots.remove(inv);
+        if (snapshot == null) return;
+        if (!(inv.getHolder() instanceof CraftingGUIHolder)) return;
+        ItemStack[] current = inv.getContents();
+        int len = Math.min(snapshot.length, current.length);
+        for (int i = 0; i < len; i++) {
+            inv.setItem(i, snapshot[i] == null ? null : snapshot[i].clone());
+        }
     }
 
     /** Return grid items and close any open F2 crafting-table GUIs. */
@@ -458,6 +518,8 @@ public class CraftingGUIManager {
     public static final String MENU_SEARCH       = "search";
     public static final String MENU_FAVORITES    = "favorites";
     public static final String MENU_QUEUE        = "queue";
+    public static final String MENU_RESEARCH     = "research";
+    public static final String MENU_ORDERS       = "orders";
 
     private int populateContent(Inventory inv, List<ItemStack> items) {
         int placed = 0;
@@ -759,7 +821,7 @@ public class CraftingGUIManager {
         renderActionBar54(inv, player, MENU_CATEGORY, null,
                 0, 1, false, true, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -961,7 +1023,7 @@ public class CraftingGUIManager {
         populateContent(inv, pageItems);
 
         renderActionBar54(inv, player, MENU_FAVORITES, null, page, totalPages, false, null);
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /** Render the empty Favorites state (no favorites / all orphaned). */
@@ -990,7 +1052,7 @@ public class CraftingGUIManager {
         }
         inv.setItem(22, placeholder); // center
         renderActionBar54(inv, player, MENU_FAVORITES, null, 0, 1, false, null);
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -1023,9 +1085,9 @@ public class CraftingGUIManager {
         lore.add(messages.getMessage("main-menu-info-line-3", ph));
         lore.add(messages.getMessage("main-menu-info-line-4", ph));
         meta.lore(lore);
-        protectUiRod(item, meta);
         meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
         meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+        GuiIconPack.apply(plugin, item, meta, "info");
         item.setItemMeta(meta);
         return item;
     }
@@ -1101,7 +1163,7 @@ public class CraftingGUIManager {
         renderActionBar54(inv, player, MENU_CATEGORY, category, page, totalPages,
                 true, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -1274,7 +1336,7 @@ public class CraftingGUIManager {
         // Standardized action bar — Back to main at slot 49
         renderActionBar54(inv, player, MENU_CATEGORY, category, 0, 1, false, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -1369,7 +1431,7 @@ public class CraftingGUIManager {
         // Standardized action bar — Back to main at slot 49
         renderActionBar54(inv, player, MENU_CATEGORY, category, 0, 1, false, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -1513,19 +1575,6 @@ public class CraftingGUIManager {
      * learned the recipe yet. Used to render locked GUI state consistently
      * with the actual craft-time check.
      */
-    /**
-     * PhoenixFish's ItemFixer rewrites every FISHING_ROD item without a
-     * matching custom-model-data (CMD 0 -> default "Old Rod") whenever a
-     * chest-type inventory opens. UI buttons that use Material.FISHING_ROD
-     * get a non-matching CMD so they keep their custom name/lore.
-     */
-    private void protectUiRod(ItemStack item, ItemMeta meta) {
-        if (item == null || meta == null) return;
-        if (item.getType() == Material.FISHING_ROD && !meta.hasCustomModelData()) {
-            try { meta.setCustomModelData(-1); } catch (Throwable ignored) {}
-        }
-    }
-
     private boolean isLockedByLearning(Player player, CraftRecipe recipe) {
         if (recipeManager == null || !recipeManager.isEnabled()
                 || !recipeManager.isRequireLearning()) return false;
@@ -1741,8 +1790,12 @@ public class CraftingGUIManager {
     private boolean rollSuccessOrFail(Player player, CraftRecipe recipe, boolean silent) {
         if (outcomeManager == null || !FeatureFlags.isEnabled(plugin, "success-failure-rate")) return true;
         double chance = outcomeManager.successChance(recipe.id());
+        // v1.3.0 — Artisan specialization reduces failure chance.
+        if (specializationManager != null && specializationManager.isEnabled()) {
+            chance = Math.min(1.0, chance + specializationManager.failureReduction(player.getUniqueId(), recipe));
+        }
         if (chance >= 1.0) return true;
-        if (outcomeManager.rollSuccess(recipe.id())) return true;
+        if (outcomeManager.rollSuccessWithChance(chance)) return true;
         if (outcomeManager.consumeOnFail(recipe.id())) {
             outcomeManager.consumeIngredients(player, recipe, getMaterialScale(player, recipe));
         }
@@ -1755,18 +1808,31 @@ public class CraftingGUIManager {
         return false;
     }
 
+    /** Result of one F5 critical-success roll. */
+    private record CritOutcome(boolean critical, int bonusXp, int extraItems) {
+        static final CritOutcome NONE = new CritOutcome(false, 0, 0);
+    }
+
     /**
      * Roll and apply F5 critical success after a successful craft: grants
-     * extra result copies + bonus XP. Returns the bonus XP granted (0 if none).
+     * extra result copies + bonus XP. Also records the critical in stats and
+     * exposes the roll result for {@code CraftCompleteEvent}.
      */
-    private int applyCritIfAny(Player player, CraftRecipe recipe, int baseCrafts,
-                               int baseXp, boolean silent) {
-        if (outcomeManager == null || !FeatureFlags.isEnabled(plugin, "critical-success")) return 0;
-        if (baseCrafts <= 0 || !outcomeManager.rollCrit(recipe.id())) return 0;
+    private CritOutcome applyCritIfAny(Player player, CraftRecipe recipe, int baseCrafts,
+                                       int baseXp, boolean silent) {
+        if (outcomeManager == null || !FeatureFlags.isEnabled(plugin, "critical-success"))
+            return CritOutcome.NONE;
+        // v1.3.0 — Rodsmith adds crit chance on rod recipes.
+        double critBonus = (specializationManager != null && specializationManager.isEnabled())
+                ? specializationManager.critBonus(player.getUniqueId(), recipe) : 0.0;
+        if (baseCrafts <= 0 || !outcomeManager.rollCrit(recipe.id(), critBonus)) return CritOutcome.NONE;
         int extra = outcomeManager.critExtraResultCount(recipe.id(), baseCrafts);
         int bonusXp = outcomeManager.critBonusXp(recipe.id(), baseXp);
         if (extra > 0) outcomeManager.giveExtraResults(player, recipe, extra);
         if (bonusXp > 0) outcomeManager.awardBonusXp(player, bonusXp);
+        if (statsManager != null && statsManager.isEnabled()) {
+            statsManager.recordCritical(player.getUniqueId(), 1);
+        }
         if (!silent) {
             Map<String, String> ph = new HashMap<>();
             ph.put("%count%", String.valueOf(extra));
@@ -1774,7 +1840,96 @@ public class CraftingGUIManager {
             player.sendMessage(messages.getMessage("craft-critical-success", true, ph));
             playCritSound(player, recipe);
         }
-        return bonusXp;
+        return new CritOutcome(true, bonusXp, extra);
+    }
+
+    /** Fire the cancellable CraftStartEvent. Returns false when a plugin cancelled it. */
+    private boolean fireCraftStart(Player player, CraftRecipe recipe, int count,
+                                   boolean bulk, boolean silent) {
+        CraftStartEvent event = new CraftStartEvent(player, recipe, count, bulk);
+        try {
+            Bukkit.getPluginManager().callEvent(event);
+        } catch (Throwable t) {
+            plugin.getLogger().warning("CraftStartEvent listener failed: " + t.getMessage());
+        }
+        if (!event.isCancelled()) return true;
+        if (!silent) player.sendMessage(messages.getMessage("craft-cancelled", true));
+        fireCraftFail(player, recipe, "cancelled");
+        return false;
+    }
+
+    private void fireCraftFail(Player player, CraftRecipe recipe, String reason) {
+        try {
+            Bukkit.getPluginManager().callEvent(new CraftFailEvent(player, recipe, reason));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void fireCraftComplete(Player player, CraftRecipe recipe, int craftedCount,
+                                   int xpAwarded, boolean critical) {
+        try {
+            Bukkit.getPluginManager().callEvent(
+                    new CraftCompleteEvent(player, recipe, craftedCount, xpAwarded, critical));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1.3.0 — Rodsmith bonus XP on rod recipes; returns bonus awarded. */
+    private int applySpecializationXp(Player player, CraftRecipe recipe, int baseXp) {
+        if (specializationManager == null || !specializationManager.isEnabled()) return 0;
+        int bonus = specializationManager.xpBonus(player.getUniqueId(), recipe, baseXp);
+        if (bonus > 0) {
+            try {
+                fishApi.addCraftingXp(player, bonus);
+            } catch (Throwable t) {
+                plugin.getLogger().warning("Failed to award specialization XP to "
+                        + player.getName() + ": " + t.getMessage());
+            }
+        }
+        return bonus;
+    }
+
+    /** v1.3.0 — Baitmaster extra yield + material-save refund on bait recipes. */
+    private void applyBaitmasterSuccess(Player player, CraftRecipe recipe, int craftedCount) {
+        if (specializationManager == null || !specializationManager.isEnabled()) return;
+        java.util.UUID uuid = player.getUniqueId();
+        if (specializationManager.rollBaitExtraYield(uuid, recipe)) {
+            int extra = specializationManager.baitExtraYieldAmount() * Math.max(1, craftedCount);
+            giveResultCopies(player, recipe, extra);
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%count%", String.valueOf(extra));
+            player.sendMessage(messages.getMessage("baitmaster-extra-yield", true, ph));
+        }
+        if (specializationManager.rollBaitMaterialSave(uuid, recipe)) {
+            refundOneEachIngredient(player, recipe);
+            player.sendMessage(messages.getMessage("baitmaster-material-saved", true));
+        }
+    }
+
+    private void giveResultCopies(Player player, CraftRecipe recipe, int copies) {
+        if (player == null || recipe == null || copies <= 0) return;
+        ItemStack template = recipe.resultItem();
+        if (template == null) return;
+        for (int i = 0; i < copies; i++) {
+            var overflow = player.getInventory().addItem(template.clone());
+            for (ItemStack leftover : overflow.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+            }
+        }
+    }
+
+    private void refundOneEachIngredient(Player player, CraftRecipe recipe) {
+        List<CraftRecipe.Ingredient> ingredients = recipe.ingredients();
+        if (ingredients == null) return;
+        for (CraftRecipe.Ingredient ing : ingredients) {
+            if (ing == null || ing.item() == null) continue;
+            ItemStack refund = ing.item().clone();
+            refund.setAmount(1);
+            var overflow = player.getInventory().addItem(refund);
+            for (ItemStack leftover : overflow.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+            }
+        }
     }
 
     private void playCritSound(Player player, CraftRecipe recipe) {
@@ -2000,7 +2155,7 @@ public class CraftingGUIManager {
                 "back_to_category",
                 recipe.category() != null ? recipe.category() : "none"));
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -2052,6 +2207,7 @@ public class CraftingGUIManager {
 
         meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "toggle_favorite");
         meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, recipeId);
+        GuiIconPack.apply(plugin, item, meta, isFavorite ? "favorite_on" : "favorite_off");
         item.setItemMeta(meta);
         return item;
     }
@@ -2122,6 +2278,12 @@ public class CraftingGUIManager {
         List<Component> ingLore = new ArrayList<>();
         // v1.1.2 — NPE hardening: null ingredients list / null ingredient entry / null item
         double scale = getMaterialScale(player, recipe);
+        // v1.3.0 — missing-materials helper (highlights missing ingredients +
+        // estimated PhoenixFish balance cost).
+        boolean missingHelper = FeatureFlags.isEnabled(plugin, "missing-materials-helper")
+                && plugin.getConfig().getBoolean("missing-materials.enabled", true);
+        int totalMissingItems = 0;
+        double totalMissingCost = 0.0;
         List<CraftRecipe.Ingredient> ingredients = effectiveIngredients(player, recipe);
         if (ingredients == null) ingredients = List.of();
         for (CraftRecipe.Ingredient ing : ingredients) {
@@ -2135,6 +2297,22 @@ public class CraftingGUIManager {
             ph.put("%needed%", String.valueOf(ing.amount()));
             ph.put("%owned%", String.valueOf(owned));
             ingLore.add(messages.getMessageRaw("detail-ingredient-line", ph));
+            if (missingHelper && !ok && ing.amount() > 0) {
+                int missing = ing.amount() - owned;
+                double itemCost = missing * getMaterialPrice(ingItem != null ? ingItem.getType() : Material.STONE);
+                totalMissingItems += missing;
+                totalMissingCost += itemCost;
+                Map<String, String> mph = new HashMap<>();
+                mph.put("%missing%", String.valueOf(missing));
+                mph.put("%cost%", String.format(Locale.US, "%.2f", itemCost));
+                ingLore.add(messages.getMessage("detail-missing-line", mph));
+            }
+        }
+        if (missingHelper && totalMissingItems > 0) {
+            Map<String, String> mph = new HashMap<>();
+            mph.put("%items%", String.valueOf(totalMissingItems));
+            mph.put("%cost%", String.format(Locale.US, "%.2f", totalMissingCost));
+            ingLore.add(messages.getMessage("detail-missing-total-line", mph));
         }
         int playerLevel = fishApi.getCraftingLevel(player.getUniqueId());
         if (scale != 1.0) {
@@ -2221,7 +2399,7 @@ public class CraftingGUIManager {
         // Tek üretim ücreti ve (maxCraftable > 1 ise) toplu üretim ücretini göster.
         // Bakiye yetmiyorsa kırmızı, yeterliyse yeşil olsun.
         if (economyManager != null && economyManager.isEnabled()) {
-            double singleFee = economyManager.getFee(recipe);
+            double singleFee = economyManager.getFee(recipe, player.getUniqueId());
             double balance = economyManager.getBalance(player.getUniqueId());
             boolean canAffordSingle = balance >= singleFee;
             Map<String, String> feePh = new HashMap<>();
@@ -2233,7 +2411,7 @@ public class CraftingGUIManager {
             ingLore.add(messages.getMessageRaw("detail-craft-fee-line", feePh));
 
             if (maxCraftable > 1) {
-                double bulkFee = economyManager.calculateBulkFee(recipe, maxCraftable);
+                double bulkFee = economyManager.calculateBulkFee(recipe, maxCraftable, player.getUniqueId());
                 boolean canAffordBulk = balance >= bulkFee;
                 Map<String, String> bulkPh = new HashMap<>();
                 bulkPh.put("%color%", canAffordBulk ? "<green>" : "<red>");
@@ -2245,6 +2423,7 @@ public class CraftingGUIManager {
         }
 
         ingMeta.lore(ingLore);
+        GuiIconPack.apply(plugin, ingredientsItem, ingMeta, "ingredients");
         ingredientsItem.setItemMeta(ingMeta);
         return ingredientsItem;
     }
@@ -2277,6 +2456,7 @@ public class CraftingGUIManager {
         }
         meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, action);
         meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, value);
+        GuiIconPack.applyByAction(plugin, item, meta, action, value, nameKey);
         item.setItemMeta(meta);
         return item;
     }
@@ -2378,28 +2558,39 @@ public class CraftingGUIManager {
      * machine-readable reason on failure (used by the crafting queue).
      */
     private String executeSingleCraft(Player player, CraftRecipe recipe, boolean closeAfter, boolean silent) {
-        if (!checkCraftPreconditions(player, recipe, silent)) return "not-allowed";
+        if (!fireCraftStart(player, recipe, 1, false, silent)) return "cancelled";
+        if (!checkCraftPreconditions(player, recipe, silent)) {
+            fireCraftFail(player, recipe, "not-allowed");
+            return "not-allowed";
+        }
 
         int maxCraftable = maxCraftableEffective(player, recipe);
         if (maxCraftable <= 0) {
-            if (!silent) {
-                int playerLevel = fishApi.getCraftingLevel(player.getUniqueId());
-                if (playerLevel < recipe.craftingLevelRequirement()) {
-                    sendFailMessage(player, "craft-fail-level", recipe, "level");
-                } else {
+            String failReason;
+            int playerLevel = fishApi.getCraftingLevel(player.getUniqueId());
+            if (playerLevel < recipe.craftingLevelRequirement()) {
+                failReason = "low-level";
+                if (!silent) sendFailMessage(player, "craft-fail-level", recipe, "level");
+            } else {
+                failReason = "missing-materials";
+                if (!silent) {
                     player.sendMessage(messages.getMessage("craft-fail-materials", true));
                     playFailSound(player, recipe);
                 }
             }
+            fireCraftFail(player, recipe, failReason);
             return "missing-materials";
         }
 
-        if (!rollSuccessOrFail(player, recipe, silent)) return "roll-failed";
+        if (!rollSuccessOrFail(player, recipe, silent)) {
+            fireCraftFail(player, recipe, "roll-failed");
+            return "roll-failed";
+        }
 
         UUID uuid = player.getUniqueId();
         double chargedFee = 0.0;
         if (economyManager != null && economyManager.isEnabled()) {
-            double fee = economyManager.getFee(recipe);
+            double fee = economyManager.getFee(recipe, uuid);
             if (fee > 0) {
                 if (!economyManager.canAfford(uuid, recipe)) {
                     if (!silent) {
@@ -2409,6 +2600,7 @@ public class CraftingGUIManager {
                         player.sendMessage(messages.getMessage("economy-insufficient-funds", true, feePh));
                         playFailSound(player, recipe);
                     }
+                    fireCraftFail(player, recipe, "insufficient-funds");
                     return "insufficient-funds";
                 }
                 if (!economyManager.chargeFee(uuid, recipe)) {
@@ -2419,6 +2611,7 @@ public class CraftingGUIManager {
                         player.sendMessage(messages.getMessage("economy-insufficient-funds", true, feePh));
                         playFailSound(player, recipe);
                     }
+                    fireCraftFail(player, recipe, "insufficient-funds");
                     return "insufficient-funds";
                 }
                 chargedFee = fee;
@@ -2461,16 +2654,21 @@ public class CraftingGUIManager {
                     }
                 }
             }
-            return result.name().toLowerCase(Locale.ROOT);
+            String failReason = result.name().toLowerCase(Locale.ROOT);
+            fireCraftFail(player, recipe, failReason);
+            return failReason;
         }
 
         int baseXp = recipe.xpReward();
-        int critBonusXp = applyCritIfAny(player, recipe, 1, baseXp, silent);
+        int specXp = applySpecializationXp(player, recipe, baseXp);
+        CritOutcome crit = applyCritIfAny(player, recipe, 1, baseXp, silent);
+        int critBonusXp = crit.bonusXp();
+        applyBaitmasterSuccess(player, recipe, 1);
 
         if (!silent) {
             Map<String, String> ph = new HashMap<>();
             ph.put("%item%", describeItem(recipe.resultItem()));
-            ph.put("%xp%", String.valueOf(baseXp));
+            ph.put("%xp%", String.valueOf(baseXp + specXp));
             if (NotificationHelper.shouldSendCraftSuccessChat(plugin)) {
                 player.sendMessage(messages.getMessageRaw("craft-success-single", true, ph));
             }
@@ -2478,7 +2676,9 @@ public class CraftingGUIManager {
             spawnSuccessParticles(player, 1);
         }
         lastCraftTimestamps.put(uuid, System.currentTimeMillis());
-        recordCraftAndCheckAchievements(player, recipe, 1, baseXp + critBonusXp);
+        int totalXp = baseXp + critBonusXp + specXp;
+        recordCraftAndCheckAchievements(player, recipe, 1, totalXp, crit.critical());
+        fireCraftComplete(player, recipe, 1, totalXp, crit.critical());
 
         if (!silent) {
             if (closeAfter) {
@@ -2500,16 +2700,21 @@ public class CraftingGUIManager {
     }
 
     private void executeBulkCraft(Player player, CraftRecipe recipe, boolean closeAfter, int requestedCount) {
-        if (!checkCraftPreconditions(player, recipe, false)) return;
+        if (!checkCraftPreconditions(player, recipe, false)) {
+            fireCraftFail(player, recipe, "not-allowed");
+            return;
+        }
 
         int maxCraftable = maxCraftableEffective(player, recipe);
         if (maxCraftable <= 0) {
             int playerLevel = fishApi.getCraftingLevel(player.getUniqueId());
             if (playerLevel < recipe.craftingLevelRequirement()) {
                 sendFailMessage(player, "craft-fail-level", recipe, "level");
+                fireCraftFail(player, recipe, "low-level");
             } else {
                 player.sendMessage(messages.getMessage("craft-fail-materials", true));
                 playFailSound(player, recipe);
+                fireCraftFail(player, recipe, "missing-materials");
             }
             return;
         }
@@ -2518,12 +2723,17 @@ public class CraftingGUIManager {
         toCraft = Math.min(toCraft, getBulkCraftCap());
         if (toCraft <= 0) return;
 
-        if (!rollSuccessOrFail(player, recipe, false)) return;
+        if (!fireCraftStart(player, recipe, toCraft, true, false)) return;
+
+        if (!rollSuccessOrFail(player, recipe, false)) {
+            fireCraftFail(player, recipe, "roll-failed");
+            return;
+        }
 
         UUID uuid = player.getUniqueId();
         double chargedFee = 0.0;
         if (economyManager != null && economyManager.isEnabled()) {
-            double fee = economyManager.calculateBulkFee(recipe, toCraft);
+            double fee = economyManager.calculateBulkFee(recipe, toCraft, uuid);
             if (fee > 0) {
                 if (!economyManager.canAffordBulk(uuid, recipe, toCraft)) {
                     Map<String, String> feePh = new HashMap<>();
@@ -2531,6 +2741,7 @@ public class CraftingGUIManager {
                     feePh.put("%balance%", String.format(Locale.US, "%.2f", economyManager.getBalance(uuid)));
                     player.sendMessage(messages.getMessage("economy-insufficient-funds", true, feePh));
                     playFailSound(player, recipe);
+                    fireCraftFail(player, recipe, "insufficient-funds");
                     return;
                 }
                 if (!economyManager.chargeBulkFee(uuid, recipe, toCraft)) {
@@ -2539,6 +2750,7 @@ public class CraftingGUIManager {
                     feePh.put("%balance%", String.format(Locale.US, "%.2f", economyManager.getBalance(uuid)));
                     player.sendMessage(messages.getMessage("economy-insufficient-funds", true, feePh));
                     playFailSound(player, recipe);
+                    fireCraftFail(player, recipe, "insufficient-funds");
                     return;
                 }
                 chargedFee = fee;
@@ -2563,7 +2775,7 @@ public class CraftingGUIManager {
             }
         }
         if (bulkResult.result() == CraftResult.SUCCESS && chargedFee > 0) {
-            double actualFee = economyManager.calculateBulkFee(recipe, bulkResult.craftedCount());
+            double actualFee = economyManager.calculateBulkFee(recipe, bulkResult.craftedCount(), uuid);
             double diff = chargedFee - actualFee;
             if (diff > 0.0001) economyManager.refund(uuid, diff);
         } else if (bulkResult.result() != CraftResult.SUCCESS && chargedFee > 0) {
@@ -2572,12 +2784,16 @@ public class CraftingGUIManager {
 
         switch (bulkResult.result()) {
             case SUCCESS -> {
-                int critBonusXp = applyCritIfAny(player, recipe, bulkResult.craftedCount(),
+                int specXp = applySpecializationXp(player, recipe, bulkResult.xpAwarded());
+                CritOutcome crit = applyCritIfAny(player, recipe, bulkResult.craftedCount(),
                         bulkResult.xpAwarded(), false);
+                int critBonusXp = crit.bonusXp();
+                applyBaitmasterSuccess(player, recipe, bulkResult.craftedCount());
+                int totalXp = bulkResult.xpAwarded() + critBonusXp + specXp;
                 Map<String, String> ph = new HashMap<>();
                 ph.put("%count%", String.valueOf(bulkResult.craftedCount()));
                 ph.put("%item%", describeItem(recipe.resultItem()));
-                ph.put("%xp%", String.valueOf(bulkResult.xpAwarded()));
+                ph.put("%xp%", String.valueOf(bulkResult.xpAwarded() + specXp));
                 if (NotificationHelper.shouldSendCraftSuccessChat(plugin)) {
                     player.sendMessage(messages.getMessageRaw("craft-success-bulk", true, ph));
                 }
@@ -2587,7 +2803,9 @@ public class CraftingGUIManager {
                 lastCraftTimestamps.put(uuid, System.currentTimeMillis());
 
                 recordCraftAndCheckAchievements(player, recipe,
-                        bulkResult.craftedCount(), bulkResult.xpAwarded() + critBonusXp);
+                        bulkResult.craftedCount(), totalXp, crit.critical());
+                fireCraftComplete(player, recipe, bulkResult.craftedCount(),
+                        totalXp, crit.critical());
 
                 if (closeAfter) {
                     Bukkit.getScheduler().runTask(plugin, () -> player.closeInventory());
@@ -2600,22 +2818,30 @@ public class CraftingGUIManager {
                     });
                 }
             }
-            case LOW_LEVEL -> sendFailMessage(player, "craft-fail-level", recipe, "level");
+            case LOW_LEVEL -> {
+                sendFailMessage(player, "craft-fail-level", recipe, "level");
+                fireCraftFail(player, recipe, "low-level");
+            }
             case MISSING_MATERIALS -> {
                 player.sendMessage(messages.getMessage("craft-fail-materials", true));
                 playFailSound(player, recipe);
+                fireCraftFail(player, recipe, "missing-materials");
             }
             case NO_DATA -> {
                 player.sendMessage(messages.getMessage("craft-no-data", true));
                 playFailSound(player, recipe);
+                fireCraftFail(player, recipe, "no-data");
             }
             case UNKNOWN_RECIPE -> {
                 player.sendMessage(messages.getMessage("craft-recipe-unknown", true));
                 playFailSound(player, recipe);
+                fireCraftFail(player, recipe, "unknown-recipe");
             }
             default -> {
                 player.sendMessage(messages.getMessage("craft-bulk-internal-error", true));
                 playFailSound(player, recipe);
+                fireCraftFail(player, recipe, bulkResult.result() == null
+                        ? "internal-error" : bulkResult.result().name().toLowerCase(Locale.ROOT));
             }
         }
     }
@@ -2636,8 +2862,17 @@ public class CraftingGUIManager {
      */
     private void recordCraftAndCheckAchievements(Player player, CraftRecipe recipe,
                                                    int craftedCount, int xpAwarded) {
+        recordCraftAndCheckAchievements(player, recipe, craftedCount, xpAwarded, false);
+    }
+
+    private void recordCraftAndCheckAchievements(Player player, CraftRecipe recipe,
+                                                   int craftedCount, int xpAwarded, boolean critical) {
         if (statsManager != null && statsManager.isEnabled()) {
             statsManager.recordCraft(player, recipe, craftedCount, xpAwarded);
+        }
+        // v1.3.0 — feed the Artisan Board (daily / weekly orders)
+        if (artisanBoardManager != null && artisanBoardManager.isEnabled()) {
+            artisanBoardManager.recordCraft(player, recipe, craftedCount, critical);
         }
         // Faz 0.6.0: Discovery bonus XP check — award silently, notification
         // is handled by DiscoveryManager itself (title + chat)
@@ -2790,7 +3025,7 @@ public class CraftingGUIManager {
 
         renderActionBar54(inv, player, MENU_BLACKMARKET, null, page, totalPages, false, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -2857,6 +3092,12 @@ public class CraftingGUIManager {
         }
 
         blackMarketManager.recordPurchase(player.getUniqueId());
+
+        try {
+            Bukkit.getPluginManager().callEvent(
+                    new BlackMarketPurchaseEvent(player, recipeId, currentPrice));
+        } catch (Throwable ignored) {
+        }
 
         // Notify
         Map<String, String> ph = new HashMap<>();
@@ -2948,6 +3189,7 @@ public class CraftingGUIManager {
             meta.lore(lore);
             meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
             meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            GuiIconPack.apply(plugin, item, meta, isLearned ? "recipe_learned" : "recipe_locked");
             item.setItemMeta(meta);
 
             recipeItems.add(item);
@@ -2964,7 +3206,7 @@ public class CraftingGUIManager {
 
         renderActionBar54(inv, player, MENU_RECIPES, null, page, totalPages, false, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     // =====================================================================
@@ -3024,6 +3266,7 @@ public class CraftingGUIManager {
             statsMeta.lore(lore);
             statsMeta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
             statsMeta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            GuiIconPack.apply(plugin, statsItem, statsMeta, "stats");
             statsItem.setItemMeta(statsMeta);
         }
         inv.setItem(21, statsItem);
@@ -3058,6 +3301,7 @@ public class CraftingGUIManager {
             lbMeta.lore(lbLore);
             lbMeta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
             lbMeta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            GuiIconPack.apply(plugin, leaderboard, lbMeta, "leaderboard");
             leaderboard.setItemMeta(lbMeta);
         }
         inv.setItem(23, leaderboard);
@@ -3065,7 +3309,7 @@ public class CraftingGUIManager {
         // Standardized action bar — Back to main at slot 49
         renderActionBar54(inv, player, MENU_CATEGORY, null, 0, 1, false, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -3264,7 +3508,7 @@ public class CraftingGUIManager {
 
         renderActionBar54(inv, player, MENU_SEARCH, null, page, totalPages, false, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     // =====================================================================
@@ -3352,6 +3596,14 @@ public class CraftingGUIManager {
             meta.lore(lore);
             meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
             meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            String achIcon = !isUnlocked ? "ach_locked" : switch (ach.getTier()) {
+                case BRONZE -> "ach_bronze";
+                case SILVER -> "ach_silver";
+                case GOLD -> "ach_gold";
+                case DIAMOND -> "ach_diamond";
+                default -> "ach_unlocked";
+            };
+            GuiIconPack.apply(plugin, item, meta, achIcon);
             item.setItemMeta(meta);
 
             achItems.add(item);
@@ -3368,7 +3620,7 @@ public class CraftingGUIManager {
 
         renderActionBar54(inv, player, MENU_ACHIEVEMENTS, null, page, totalPages, false, null);
 
-        player.openInventory(inv);
+        openGui(player, inv);
     }
 
     /**
@@ -3522,6 +3774,16 @@ public class CraftingGUIManager {
         return createButton(mat, nameKey, loreKeys, action, null, value);
     }
 
+    /** Re-apply an icon-pack CMD to an already built item (for special states). */
+    private ItemStack withIcon(ItemStack item, String iconKey) {
+        if (item == null) return null;
+        ItemMeta m = item.getItemMeta();
+        if (m == null) return item;
+        GuiIconPack.apply(plugin, item, m, iconKey);
+        item.setItemMeta(m);
+        return item;
+    }
+
     /**
      * Create a button with placeholder support for the display name.
      * Faz 0.4.0: needed for filter/sort buttons that show the current mode.
@@ -3548,9 +3810,9 @@ public class CraftingGUIManager {
             }
             meta.lore(lore);
         }
-        protectUiRod(item, meta);
         meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, action);
         meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, value);
+        GuiIconPack.applyByAction(plugin, item, meta, action, value, nameKey);
         item.setItemMeta(meta);
         return item;
     }
@@ -3574,6 +3836,14 @@ public class CraftingGUIManager {
 
     private int countInInventory(Player player, ItemStack template) {
         return countMatchingInventory(player, template);
+    }
+
+    /** v1.3.0 — estimated PhoenixFish balance price for one missing material. */
+    private double getMaterialPrice(Material material) {
+        double def = plugin.getConfig().getDouble("missing-materials.default-price", 5.0);
+        if (material == null) return Math.max(0.0, def);
+        double price = plugin.getConfig().getDouble("missing-materials.prices." + material.name(), def);
+        return Math.max(0.0, price);
     }
 
     @SuppressWarnings("deprecation")
@@ -3713,7 +3983,12 @@ public class CraftingGUIManager {
             m.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING,
                     active ? "none" : "category");
             m.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, tab);
-            protectUiRod(btn, m);
+            String tabLower = tab.toLowerCase(Locale.ROOT);
+            GuiIconPack.apply(plugin, btn, m, switch (tabLower) {
+                case "rod", "rods" -> "tab_rod";
+                case "bait", "baits" -> "tab_bait";
+                default -> "tab_category";
+            });
             btn.setItemMeta(m);
             inv.setItem(i, btn);
         }
@@ -3733,10 +4008,7 @@ public class CraftingGUIManager {
             return;
         }
         UUID uuid = player.getUniqueId();
-        List<CraftingQueueManager.QueuedCraft> mine = new ArrayList<>();
-        for (CraftingQueueManager.QueuedCraft qc : queueManager.snapshot()) {
-            if (qc.playerUuid().equals(uuid)) mine.add(qc);
-        }
+        List<CraftingQueueManager.QueuedCraft> mine = queueManager.getPlayerEntries(uuid);
 
         Map<String, String> titlePh = new HashMap<>();
         titlePh.put("%count%", String.valueOf(mine.size()));
@@ -3746,6 +4018,20 @@ public class CraftingGUIManager {
                 messages.getMessage("queue-title", titlePh));
         fillChrome54(inv);
 
+        // v1.3.0 — pause/resume (slot 45) + auto-repeat (slot 53) toggles
+        boolean paused = queueManager.isPaused(uuid);
+        boolean autoRepeat = queueManager.isAutoRepeat(uuid);
+        inv.setItem(slotInfoLeft, createButton(
+                paused ? Material.LIME_DYE : Material.GRAY_DYE,
+                paused ? "queue-resume-btn-name" : "queue-pause-btn-name",
+                List.of("queue-pause-btn-lore"),
+                "queue_toggle_pause", "none"));
+        inv.setItem(slotInfoRight, createButton(
+                autoRepeat ? Material.LIME_DYE : Material.GRAY_DYE,
+                autoRepeat ? "queue-repeat-on-btn-name" : "queue-repeat-off-btn-name",
+                List.of("queue-repeat-btn-lore"),
+                "queue_toggle_repeat", "none"));
+
         if (mine.isEmpty()) {
             ItemStack empty = new ItemStack(Material.HOPPER);
             ItemMeta em = empty.getItemMeta();
@@ -3753,11 +4039,12 @@ public class CraftingGUIManager {
                 em.displayName(messages.getMessage("queue-empty"));
                 em.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
                 em.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+                GuiIconPack.apply(plugin, empty, em, "queue_empty");
                 empty.setItemMeta(em);
             }
             inv.setItem(22, empty);
-            renderActionBar54(inv, player, MENU_QUEUE, null, 0, 1, false, null);
-            player.openInventory(inv);
+            renderActionBar54(inv, player, MENU_QUEUE, null, 0, 1, false, false, null);
+            openGui(player, inv);
             return;
         }
 
@@ -3772,29 +4059,72 @@ public class CraftingGUIManager {
             CraftingQueueManager.QueuedCraft qc = mine.get(i);
             CraftRecipe recipe = fishApi.getCraftingRecipe(qc.recipeId());
             ItemStack icon;
-            if (recipe == null) {
+            if (recipe == null || recipe.resultItem() == null) {
                 icon = new ItemStack(Material.BARRIER);
                 ItemMeta bm = icon.getItemMeta();
-                if (bm != null) {
-                    bm.displayName(messages.getMessage("craft-recipe-unknown"));
-                    bm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
-                    bm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
-                    icon.setItemMeta(bm);
-                }
+                if (bm != null) bm.displayName(messages.getMessage("craft-recipe-unknown"));
             } else {
-                icon = buildRecipeIcon(player, recipe);
-                ItemMeta im = icon.getItemMeta();
-                if (im != null) {
-                    im.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
-                    im.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
-                    icon.setItemMeta(im);
-                }
+                icon = recipe.resultItem().clone();
+            }
+            ItemMeta im = icon.getItemMeta();
+            if (im != null) {
+                List<Component> lore = new ArrayList<>(im.lore() != null ? im.lore() : List.of());
+                lore.add(Component.empty());
+                Map<String, String> posPh = new HashMap<>();
+                posPh.put("%pos%", String.valueOf(i + 1));
+                posPh.put("%total%", String.valueOf(mine.size()));
+                lore.add(messages.getMessage("queue-entry-position", posPh));
+                lore.add(messages.getMessage("queue-entry-cancel-lore"));
+                lore.add(messages.getMessage("queue-entry-up-lore"));
+                lore.add(messages.getMessage("queue-entry-down-lore"));
+                im.lore(lore);
+                // v1.3.0 — plain click cancels, shift-click moves up, right-click moves down
+                im.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "queue_entry_click");
+                im.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, String.valueOf(i));
+                icon.setItemMeta(im);
             }
             items.add(icon);
         }
         populateContent(inv, items);
-        renderActionBar54(inv, player, MENU_QUEUE, null, page, totalPages, false, null);
-        player.openInventory(inv);
+        renderActionBar54(inv, player, MENU_QUEUE, null, page, totalPages, false, false, null);
+        openGui(player, inv);
+    }
+
+    // =====================================================================
+    //  v1.3.0 — QUEUE ENTRY CONTROLS
+    // =====================================================================
+
+    public void handleQueueEntryClick(Player player, int index, boolean shift, boolean right) {
+        if (queueManager == null || !queueManager.isEnabled()) return;
+        UUID uuid = player.getUniqueId();
+        if (shift) {
+            if (queueManager.moveEntry(uuid, index, index - 1)) {
+                player.sendMessage(messages.getMessage("queue-entry-moved", true));
+            }
+        } else if (right) {
+            if (queueManager.moveEntry(uuid, index, index + 1)) {
+                player.sendMessage(messages.getMessage("queue-entry-moved", true));
+            }
+        } else {
+            if (queueManager.cancelEntry(uuid, index)) {
+                player.sendMessage(messages.getMessage("queue-entry-cancelled", true));
+            }
+        }
+        openQueueMenu(player, 0);
+    }
+
+    public void handleQueueTogglePause(Player player) {
+        if (queueManager == null || !queueManager.isEnabled()) return;
+        boolean paused = queueManager.togglePaused(player.getUniqueId());
+        player.sendMessage(messages.getMessage(paused ? "queue-paused" : "queue-resumed", true));
+        openQueueMenu(player, 0);
+    }
+
+    public void handleQueueToggleRepeat(Player player) {
+        if (queueManager == null || !queueManager.isEnabled()) return;
+        boolean on = queueManager.toggleAutoRepeat(player.getUniqueId());
+        player.sendMessage(messages.getMessage(on ? "queue-repeat-enabled" : "queue-repeat-disabled", true));
+        openQueueMenu(player, 0);
     }
 
     /** Add a recipe to the player's crafting queue (handles count + feedback). */
@@ -3852,65 +4182,219 @@ public class CraftingGUIManager {
         tableManager.openTable(player);
     }
 
-    /** Execute a craft from the 3×3 grid table GUI. */
+    /** Execute a craft from the 3×3 grid table GUI (single). */
     public void handleTableCraft(Player player, Inventory tableInv) {
+        handleTableCraft(player, tableInv, false);
+    }
+
+    /**
+     * v1.3.0 — execute a table craft. When {@code repeat} is true (shift-click)
+     * the craft repeats while the grid still matches a recipe (up to 64 or
+     * the bulk craft cap).
+     */
+    public void handleTableCraft(Player player, Inventory tableInv, boolean repeat) {
         if (tableManager == null || !FeatureFlags.isEnabled(plugin, "crafting-table")) return;
-        CraftRecipe recipe = tableManager.matchGrid(player, tableInv);
-        if (recipe == null) {
-            player.sendMessage(messages.getMessage("crafting-table-no-match", true));
-            playFailSound(player);
-            return;
-        }
-        if (!checkCraftPreconditions(player, recipe, false)) return;
-        if (fishApi.getCraftingLevel(player.getUniqueId()) < recipe.craftingLevelRequirement()) {
-            sendFailMessage(player, "craft-fail-level", recipe, "level");
-            return;
-        }
+        if (player == null || tableInv == null) return;
 
-        // Charge the crafting fee (if economy is enabled) before consuming
-        // the grid so table crafting cannot bypass fees.
-        double chargedFee = 0.0;
-        if (economyManager != null && economyManager.isEnabled()) {
-            double fee = economyManager.getFee(recipe);
-            if (fee > 0) {
-                UUID uuid = player.getUniqueId();
-                if (!economyManager.canAfford(uuid, recipe) || !economyManager.chargeFee(uuid, recipe)) {
-                    Map<String, String> feePh = new HashMap<>();
-                    feePh.put("%needed%", String.format(Locale.US, "%.2f", fee));
-                    feePh.put("%balance%", String.format(Locale.US, "%.2f", economyManager.getBalance(uuid)));
-                    player.sendMessage(messages.getMessage("economy-insufficient-funds", true, feePh));
-                    playFailSound(player, recipe);
-                    return;
+        int rounds = repeat ? Math.min(64, Math.max(1, getBulkCraftCap())) : 1;
+        int craftedTotal = 0;
+        CraftRecipe lastRecipe = null;
+
+        for (int r = 0; r < rounds; r++) {
+            CraftRecipe recipe = tableManager.matchGrid(player, tableInv);
+            if (recipe == null) {
+                if (r == 0) {
+                    player.sendMessage(messages.getMessage("crafting-table-no-match", true));
+                    playFailSound(player);
                 }
-                chargedFee = fee;
+                break;
             }
-        }
+            lastRecipe = recipe;
 
-        ItemStack result = recipe.resultItem();
-        if (result == null) {
-            if (chargedFee > 0) economyManager.refund(player.getUniqueId(), chargedFee);
-            player.sendMessage(messages.getMessage("craft-recipe-unknown", true));
-            playFailSound(player, recipe);
-            return;
-        }
-        tableManager.consumeFromGrid(tableInv, recipe);
-        {
-            ItemStack given = result.clone();
-            var overflow = player.getInventory().addItem(given);
+            CraftStartEvent startEvent = new CraftStartEvent(player, recipe, 1, false);
+            try {
+                Bukkit.getPluginManager().callEvent(startEvent);
+            } catch (Throwable t) {
+                plugin.getLogger().warning("CraftStartEvent listener failed: " + t.getMessage());
+            }
+            if (startEvent.isCancelled()) {
+                if (r == 0) player.sendMessage(messages.getMessage("craft-cancelled", true));
+                fireCraftFail(player, recipe, "cancelled");
+                break;
+            }
+            if (!checkCraftPreconditions(player, recipe, false)) {
+                fireCraftFail(player, recipe, "not-allowed");
+                break;
+            }
+            if (fishApi.getCraftingLevel(player.getUniqueId()) < recipe.craftingLevelRequirement()) {
+                sendFailMessage(player, "craft-fail-level", recipe, "level");
+                fireCraftFail(player, recipe, "low-level");
+                break;
+            }
+
+            // Charge the crafting fee (if economy is enabled) before consuming
+            // the grid so table crafting cannot bypass fees.
+            UUID uuid = player.getUniqueId();
+            double chargedFee = 0.0;
+            if (economyManager != null && economyManager.isEnabled()) {
+                double fee = economyManager.getFee(recipe, uuid);
+                if (fee > 0) {
+                    if (!economyManager.canAfford(uuid, recipe) || !economyManager.chargeFee(uuid, recipe)) {
+                        Map<String, String> feePh = new HashMap<>();
+                        feePh.put("%needed%", String.format(Locale.US, "%.2f", fee));
+                        feePh.put("%balance%", String.format(Locale.US, "%.2f", economyManager.getBalance(uuid)));
+                        player.sendMessage(messages.getMessage("economy-insufficient-funds", true, feePh));
+                        playFailSound(player, recipe);
+                        fireCraftFail(player, recipe, "insufficient-funds");
+                        break;
+                    }
+                    chargedFee = fee;
+                }
+            }
+
+            ItemStack result = recipe.resultItem();
+            if (result == null) {
+                if (chargedFee > 0) economyManager.refund(uuid, chargedFee);
+                player.sendMessage(messages.getMessage("craft-recipe-unknown", true));
+                playFailSound(player, recipe);
+                fireCraftFail(player, recipe, "unknown-recipe");
+                break;
+            }
+            tableManager.consumeFromGrid(tableInv, recipe);
+            var overflow = player.getInventory().addItem(result.clone());
             for (ItemStack leftover : overflow.values()) {
                 player.getWorld().dropItemNaturally(player.getLocation(), leftover);
             }
-            tableInv.setItem(tableManager.getResultSlot(), result.clone());
+            int xp = recipe.xpReward();
+            if (xp > 0) fishApi.addCraftingXp(player, xp);
+            recordCraftAndCheckAchievements(player, recipe, 1, xp, false);
+            fireCraftComplete(player, recipe, 1, xp, false);
+            craftedTotal++;
         }
-        int xp = recipe.xpReward();
-        if (xp > 0) fishApi.addCraftingXp(player, xp);
-        recordCraftAndCheckAchievements(player, recipe, 1, xp);
 
+        if (craftedTotal > 0 && lastRecipe != null) {
+            tableManager.updatePreview(player, tableInv);
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%recipe%", describeItem(lastRecipe.resultItem()));
+            ph.put("%count%", String.valueOf(craftedTotal));
+            player.sendMessage(messages.getMessageRaw("crafting-table-success", true, ph));
+            playCraftSound(player, lastRecipe);
+            spawnSuccessParticles(player, craftedTotal);
+        }
+    }
+
+    // =====================================================================
+    //  v1.3.0 — CRAFTING TABLE QoL (picker / auto-fill / clear)
+    // =====================================================================
+
+    public static final String MENU_TABLE_PICKER = "table_picker";
+
+    /** Open the paginated recipe picker for the crafting table. */
+    public void openTablePicker(Player player) {
+        openTablePicker(player, 0);
+    }
+
+    public void openTablePicker(Player player, int page) {
+        if (tableManager == null || !FeatureFlags.isEnabled(plugin, "crafting-table")) {
+            player.sendMessage(messages.getMessage("crafting-table-disabled", true));
+            return;
+        }
+        List<CraftRecipe> all = fishApi.getCraftingRecipes();
+        if (all == null) all = List.of();
+
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("crafting-table-picker-title"));
+        fillChrome54(inv);
+
+        int itemsPerPage = getItemsPerPage();
+        int totalPages = Math.max(1, (int) Math.ceil((double) all.size() / itemsPerPage));
+        if (page < 0) page = 0;
+        if (page >= totalPages) page = totalPages - 1;
+        int start = page * itemsPerPage;
+        int end = Math.min(start + itemsPerPage, all.size());
+
+        List<ItemStack> icons = new ArrayList<>();
+        for (int i = start; i < end; i++) {
+            CraftRecipe recipe = all.get(i);
+            if (recipe == null) continue;
+            ItemStack icon;
+            if (recipe.resultItem() != null) {
+                icon = recipe.resultItem().clone();
+            } else {
+                icon = new ItemStack(Material.PAPER);
+            }
+            ItemMeta meta = icon.getItemMeta();
+            if (meta != null) {
+                List<Component> lore = new ArrayList<>(meta.lore() != null ? meta.lore() : List.of());
+                lore.add(Component.empty());
+                lore.add(messages.getMessage("crafting-table-picker-entry-lore"));
+                meta.lore(lore);
+                meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "table_pick");
+                meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, recipe.id());
+                icon.setItemMeta(meta);
+            }
+            icons.add(icon);
+        }
+        populateContent(inv, icons);
+        renderActionBar54(inv, player, MENU_TABLE_PICKER, null, page, totalPages, false, false, null);
+        openGui(player, inv);
+    }
+
+    /** Recipe picked from the table picker — open a fresh table and auto-fill it. */
+    public void handleTablePick(Player player, String recipeId) {
+        if (tableManager == null) return;
+        CraftRecipe recipe = fishApi.getCraftingRecipe(recipeId);
+        if (recipe == null) {
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%recipe_id%", recipeId);
+            player.sendMessage(messages.getMessage("craft-not-found", true, ph));
+            return;
+        }
+        tableManager.setSelectedRecipe(player.getUniqueId(), recipe.id());
+        tableManager.openTable(player);
+        Inventory top = player.getOpenInventory() != null
+                ? player.getOpenInventory().getTopInventory() : null;
+        if (top != null && top.getHolder() instanceof CraftingGUIHolder h
+                && h.getScreenType() == CraftingGUIHolder.ScreenType.TABLE) {
+            boolean complete = tableManager.autoFill(player, top, recipe.id());
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%recipe%", describeItem(recipe.resultItem()));
+            player.sendMessage(messages.getMessage(complete
+                    ? "crafting-table-autofill-done" : "crafting-table-autofill-partial", true, ph));
+        }
+    }
+
+    public void handleTableAutoFill(Player player, Inventory tableInv) {
+        if (tableManager == null || tableInv == null) return;
+        String selected = tableManager.getSelectedRecipe(player.getUniqueId());
+        if (selected == null) {
+            player.sendMessage(messages.getMessage("crafting-table-no-selected", true));
+            return;
+        }
+        CraftRecipe recipe = fishApi.getCraftingRecipe(selected);
+        if (recipe == null) {
+            player.sendMessage(messages.getMessage("crafting-table-no-selected", true));
+            return;
+        }
+        boolean complete = tableManager.autoFill(player, tableInv, selected);
         Map<String, String> ph = new HashMap<>();
-        ph.put("%recipe%", describeItem(result));
-        player.sendMessage(messages.getMessageRaw("crafting-table-success", true, ph));
-        playCraftSound(player, recipe);
-        spawnSuccessParticles(player, 1);
+        ph.put("%recipe%", describeItem(recipe.resultItem()));
+        player.sendMessage(messages.getMessage(complete
+                ? "crafting-table-autofill-done" : "crafting-table-autofill-partial", true, ph));
+    }
+
+    public void handleTableClear(Player player, Inventory tableInv) {
+        if (tableManager == null || tableInv == null) return;
+        tableManager.clearGrid(player, tableInv);
+        player.sendMessage(messages.getMessage("crafting-table-cleared", true));
+    }
+
+    /** Called after any grid edit to refresh the matching-recipe preview. */
+    public void updateTablePreview(Player player, Inventory tableInv) {
+        if (tableManager == null || tableInv == null) return;
+        tableManager.updatePreview(player, tableInv);
     }
 
     /** Return leftover grid items to the player when the table GUI closes. */
@@ -3939,5 +4423,473 @@ public class CraftingGUIManager {
         player.sendMessage(messages.getMessage("coop-usage", true));
         player.sendMessage(messages.getMessage("coop-usage-host", true));
         player.sendMessage(messages.getMessage("coop-usage-join", true));
+    }
+
+    // =====================================================================
+    //  v1.3.0 — ARTISAN BOARD (DAILY / WEEKLY ORDERS)
+    // =====================================================================
+
+    public void openOrdersMenu(Player player) {
+        openOrdersMenu(player, 0);
+    }
+
+    public void openOrdersMenu(Player player, int page) {
+        if (artisanBoardManager == null || !artisanBoardManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("order-disabled", true));
+            return;
+        }
+        List<ArtisanBoardManager.OrderDef> active = artisanBoardManager.getActiveOrders();
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("orders-title"));
+        fillChrome54(inv);
+
+        if (active.isEmpty()) {
+            inv.setItem(22, createButton(Material.PAPER, "orders-empty-name",
+                    List.of("orders-empty-lore"), "none", "none"));
+            renderActionBar54(inv, player, MENU_ORDERS, null, 0, 1, false, false, null);
+            openGui(player, inv);
+            return;
+        }
+
+        int itemsPerPage = getItemsPerPage();
+        int totalPages = Math.max(1, (int) Math.ceil((double) active.size() / itemsPerPage));
+        if (page < 0) page = 0;
+        if (page >= totalPages) page = totalPages - 1;
+        int start = page * itemsPerPage;
+        int end = Math.min(start + itemsPerPage, active.size());
+        UUID uuid = player.getUniqueId();
+        List<ItemStack> icons = new ArrayList<>();
+        for (int i = start; i < end; i++) {
+            ArtisanBoardManager.OrderDef def = active.get(i);
+            int progress = Math.min(artisanBoardManager.getProgress(uuid, def.id), def.amount);
+            boolean claimed = artisanBoardManager.isClaimed(uuid, def.id);
+            boolean complete = progress >= def.amount;
+
+            Material mat = def.period == ArtisanBoardManager.Period.WEEKLY ? Material.MAP : Material.PAPER;
+            if (claimed) mat = Material.LIME_DYE;
+            ItemStack icon = new ItemStack(mat);
+            ItemMeta meta = icon.getItemMeta();
+            if (meta == null) continue;
+            String periodKey = def.period == ArtisanBoardManager.Period.WEEKLY
+                    ? "orders-period-weekly" : "orders-period-daily";
+            Map<String, String> namePh = new HashMap<>();
+            namePh.put("%period%", messages.getPlainMessage(periodKey));
+            meta.displayName(messages.getMessage("orders-card-name", namePh));
+
+            List<Component> lore = new ArrayList<>();
+            lore.add(messages.getMessage("orders-type-line", Map.of("%desc%", describeOrder(def))));
+            Map<String, String> progPh = new HashMap<>();
+            progPh.put("%progress%", String.valueOf(progress));
+            progPh.put("%target%", String.valueOf(def.amount));
+            lore.add(messages.getMessage("orders-progress-line", progPh));
+            if (def.xp > 0) lore.add(messages.getMessage("orders-reward-xp", Map.of("%xp%", String.valueOf(def.xp))));
+            if (def.money > 0) lore.add(messages.getMessage("orders-reward-money",
+                    Map.of("%money%", String.format(Locale.US, "%.2f", def.money))));
+            for (ArtisanBoardManager.ItemReward r : def.items) {
+                Map<String, String> rph = new HashMap<>();
+                rph.put("%item%", r.material.name().replace('_', ' ').toLowerCase(Locale.ROOT));
+                rph.put("%amount%", String.valueOf(r.amount));
+                lore.add(messages.getMessage("orders-reward-item", rph));
+            }
+            lore.add(Component.empty());
+            if (claimed) {
+                lore.add(messages.getMessage("orders-status-claimed"));
+            } else if (complete) {
+                lore.add(messages.getMessage("orders-status-complete"));
+                lore.add(messages.getMessage("orders-claim-hint"));
+            } else {
+                lore.add(messages.getMessage("orders-status-progress"));
+            }
+            meta.lore(lore);
+            meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING,
+                    complete && !claimed ? "artisan_claim" : "none");
+            meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, def.id);
+            String orderIcon = claimed ? "order_claimed"
+                    : (complete ? "order_ready"
+                    : (def.period == ArtisanBoardManager.Period.WEEKLY ? "order_weekly" : "order_daily"));
+            GuiIconPack.apply(plugin, icon, meta, orderIcon);
+            icon.setItemMeta(meta);
+            icons.add(icon);
+        }
+        populateContent(inv, icons);
+        renderActionBar54(inv, player, MENU_ORDERS, null, page, totalPages, false, false, null);
+        openGui(player, inv);
+    }
+
+    private String describeOrder(ArtisanBoardManager.OrderDef def) {
+        Map<String, String> ph = new HashMap<>();
+        ph.put("%target%", def.target == null || def.target.isBlank() ? "?" : def.target);
+        ph.put("%amount%", String.valueOf(def.amount));
+        String key = switch (def.type == null ? "" : def.type.toLowerCase(Locale.ROOT)) {
+            case "craft-recipe" -> "orders-desc-craft-recipe";
+            case "craft-category" -> "orders-desc-craft-category";
+            case "critical" -> "orders-desc-critical";
+            default -> "orders-desc-craft-total";
+        };
+        return messages.getPlainMessage(key, ph);
+    }
+
+    public void handleOrderClaim(Player player, String orderId) {
+        if (artisanBoardManager == null || !artisanBoardManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("order-disabled", true));
+            return;
+        }
+        ArtisanBoardManager.OrderDef def = artisanBoardManager.findActiveOrder(orderId);
+        String err = artisanBoardManager.claim(player, orderId);
+        if (err != null) {
+            player.sendMessage(messages.getMessage(err, true));
+            return;
+        }
+        Map<String, String> ph = new HashMap<>();
+        ph.put("%order%", def != null ? def.id : String.valueOf(orderId));
+        ph.put("%xp%", String.valueOf(def != null ? def.xp : 0));
+        ph.put("%money%", String.format(Locale.US, "%.2f", def != null ? def.money : 0.0));
+        player.sendMessage(messages.getMessage("order-claimed-success", true, ph));
+        try {
+            player.playSound(player, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
+        } catch (Throwable ignored) {
+        }
+        openOrdersMenu(player, 0);
+    }
+
+    // =====================================================================
+    //  v1.3.0 — CRAFTING SPECIALIZATIONS
+    // =====================================================================
+
+    public void openSpecializationsMenu(Player player) {
+        if (specializationManager == null || !specializationManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("spec-disabled", true));
+            return;
+        }
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("spec-title"));
+        fillChrome54(inv);
+
+        SpecializationManager.Spec current = specializationManager.get(player.getUniqueId());
+        SpecializationManager.Spec[] specs = SpecializationManager.Spec.values();
+        int[] slots = {20, 22, 24};
+        for (int i = 0; i < specs.length && i < slots.length; i++) {
+            SpecializationManager.Spec spec = specs[i];
+            String key = spec.configKey();
+            Material mat = switch (spec) {
+                case RODSMITH -> Material.FISHING_ROD;
+                case BAITMASTER -> Material.TRIPWIRE_HOOK;
+                case ARTISAN -> Material.EXPERIENCE_BOTTLE;
+            };
+            boolean active = spec == current;
+            ItemStack icon = new ItemStack(mat);
+            ItemMeta meta = icon.getItemMeta();
+            if (meta == null) continue;
+            meta.displayName(messages.getMessage("spec-" + key + "-name"));
+            List<Component> lore = new ArrayList<>();
+            lore.add(messages.getMessage("spec-" + key + "-desc-1"));
+            lore.add(messages.getMessage("spec-" + key + "-desc-2"));
+            lore.add(Component.empty());
+            if (active) {
+                lore.add(messages.getMessage("spec-current-line"));
+            } else if (current == null) {
+                lore.add(messages.getMessage("spec-select-free-line"));
+            } else {
+                lore.add(messages.getMessage("spec-switch-cost-line", Map.of(
+                        "%cost%", String.format(Locale.US, "%.2f", specializationManager.getSwitchCost()))));
+            }
+            lore.add(messages.getMessage("spec-click-hint"));
+            meta.lore(lore);
+            if (active) {
+                meta.addEnchant(Enchantment.UNBREAKING, 1, true);
+                meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+            }
+            meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "spec_select");
+            meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, key);
+            GuiIconPack.apply(plugin, icon, meta, "spec_" + key);
+            icon.setItemMeta(meta);
+            inv.setItem(slots[i], icon);
+        }
+
+        renderActionBar54(inv, player, "spec", null, 0, 1, false, false, null);
+        openGui(player, inv);
+    }
+
+    public void handleSpecializationSelect(Player player, String specKey) {
+        if (specializationManager == null || !specializationManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("spec-disabled", true));
+            return;
+        }
+        SpecializationManager.Spec spec = SpecializationManager.Spec.parse(specKey);
+        if (spec == null) {
+            player.sendMessage(messages.getMessage("spec-invalid", true));
+            return;
+        }
+        String err = specializationManager.select(player, spec);
+        if (err != null) {
+            player.sendMessage(messages.getMessage(err, true));
+            if ("spec-insufficient-funds".equals(err)) {
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%cost%", String.format(Locale.US, "%.2f", specializationManager.getSwitchCost()));
+                ph.put("%balance%", String.format(Locale.US, "%.2f", fishApi.getBalance(player.getUniqueId())));
+                player.sendMessage(messages.getMessage("spec-insufficient-funds-detail", true, ph));
+            }
+            return;
+        }
+        Map<String, String> ph = new HashMap<>();
+        ph.put("%spec%", messages.getPlainMessage("spec-" + spec.configKey() + "-name"));
+        player.sendMessage(messages.getMessage("spec-selected", true, ph));
+        try {
+            player.playSound(player, Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.2f);
+        } catch (Throwable ignored) {
+        }
+        openSpecializationsMenu(player);
+    }
+
+    // =====================================================================
+    //  v1.3.0 — RESEARCH / RECIPE TREE GUI
+    // =====================================================================
+
+    public void openResearchList(Player player) {
+        openResearchList(player, 0);
+    }
+
+    public void openResearchList(Player player, int page) {
+        if (researchManager == null || !researchManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("research-disabled", true));
+            return;
+        }
+        List<CraftRecipe> all = fishApi.getCraftingRecipes();
+        if (all == null) all = List.of();
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("research-title"));
+        fillChrome54(inv);
+
+        int itemsPerPage = getItemsPerPage();
+        int totalPages = Math.max(1, (int) Math.ceil((double) all.size() / itemsPerPage));
+        if (page < 0) page = 0;
+        if (page >= totalPages) page = totalPages - 1;
+        int start = page * itemsPerPage;
+        int end = Math.min(start + itemsPerPage, all.size());
+        UUID uuid = player.getUniqueId();
+        List<ItemStack> icons = new ArrayList<>();
+        for (int i = start; i < end; i++) {
+            CraftRecipe recipe = all.get(i);
+            if (recipe == null) continue;
+            ItemStack icon = recipe.resultItem() != null
+                    ? recipe.resultItem().clone() : new ItemStack(Material.PAPER);
+            ItemMeta meta = icon.getItemMeta();
+            if (meta == null) continue;
+            List<Component> lore = new ArrayList<>(meta.lore() != null ? meta.lore() : List.of());
+            lore.add(Component.empty());
+            boolean discovered = discoveryManager != null && discoveryManager.isEnabled()
+                    && discoveryManager.hasDiscovered(uuid, recipe.id());
+            lore.add(messages.getMessage(discovered
+                    ? "research-list-discovered" : "research-list-undiscovered"));
+            if (attributesManager != null && attributesManager.hasSteps(recipe.id())) {
+                int total = attributesManager.getSteps(recipe.id()).size();
+                int current = multiStepManager != null && multiStepManager.isEnabled()
+                        ? Math.min(total, multiStepManager.getCurrentStep(uuid, recipe.id())) : 0;
+                lore.add(messages.getMessage("research-list-steps", Map.of(
+                        "%current%", String.valueOf(current), "%total%", String.valueOf(total))));
+            }
+            if (attributesManager != null && attributesManager.hasUnlockConditions(recipe.id())) {
+                List<String> conds = attributesManager.getUnlockConditions(recipe.id());
+                int ok = countSatisfiedConditions(uuid, conds);
+                lore.add(messages.getMessage(ok >= conds.size()
+                        ? "research-list-conditions-ok" : "research-list-conditions-locked",
+                        Map.of("%ok%", String.valueOf(ok), "%total%", String.valueOf(conds.size()))));
+            }
+            if (researchManager.isTracked(uuid, recipe.id())) {
+                lore.add(messages.getMessage("research-list-tracked"));
+            }
+            lore.add(messages.getMessage("research-list-click-lore"));
+            meta.lore(lore);
+            meta.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "research_open");
+            meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, recipe.id());
+            icon.setItemMeta(meta);
+            icons.add(icon);
+        }
+        populateContent(inv, icons);
+        renderActionBar54(inv, player, MENU_RESEARCH, null, page, totalPages, false, false, null);
+        openGui(player, inv);
+    }
+
+    private int countSatisfiedConditions(UUID uuid, List<String> conditions) {
+        if (conditions == null || unlockChecker == null) return conditions == null ? 0 : conditions.size();
+        int ok = 0;
+        for (String cond : conditions) {
+            if (unlockChecker.isSatisfied(uuid, cond)) ok++;
+        }
+        return ok;
+    }
+
+    /** Open the visual dependency-tree detail screen for one recipe. */
+    public void openResearchTree(Player player, String recipeId) {
+        if (researchManager == null || !researchManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("research-disabled", true));
+            return;
+        }
+        CraftRecipe recipe = fishApi.getCraftingRecipe(recipeId);
+        if (recipe == null) {
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%recipe_id%", recipeId);
+            player.sendMessage(messages.getMessage("craft-not-found", true, ph));
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        List<String> steps = attributesManager != null ? attributesManager.getSteps(recipe.id()) : List.of();
+        int completed = (multiStepManager != null && multiStepManager.isEnabled() && multiStepManager.hasSteps(recipe.id()))
+                ? multiStepManager.getCurrentStep(uuid, recipe.id()) : 0;
+        if (multiStepManager != null && multiStepManager.isEnabled() && multiStepManager.hasSteps(recipe.id())) {
+            multiStepManager.ensureTracking(uuid, recipe.id());
+        }
+        boolean discovered = discoveryManager != null && discoveryManager.isEnabled()
+                && discoveryManager.hasDiscovered(uuid, recipe.id());
+        boolean tracked = researchManager.isTracked(uuid, recipe.id());
+
+        Map<String, String> titlePh = new HashMap<>();
+        titlePh.put("%recipe%", recipe.id());
+        Inventory inv = Bukkit.createInventory(
+                new CraftingGUIHolder(CraftingGUIHolder.ScreenType.MAIN),
+                54,
+                messages.getMessage("research-tree-title", titlePh));
+        fillChrome54(inv);
+
+        // ─── Root recipe (slot 4) ───
+        ItemStack root = recipe.resultItem() != null
+                ? recipe.resultItem().clone() : new ItemStack(Material.PAPER);
+        ItemMeta rm = root.getItemMeta();
+        if (rm != null) {
+            List<Component> lore = new ArrayList<>(rm.lore() != null ? rm.lore() : List.of());
+            lore.add(Component.empty());
+            lore.add(messages.getMessage("research-root-lore"));
+            lore.add(messages.getMessage(discovered
+                    ? "research-status-discovered" : "research-status-undiscovered"));
+            if (!steps.isEmpty()) {
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%current%", String.valueOf(Math.min(completed, steps.size())));
+                ph.put("%total%", String.valueOf(steps.size()));
+                lore.add(messages.getMessage("research-tree-steps-progress", ph));
+            }
+            if (tracked) lore.add(messages.getMessage("research-list-tracked"));
+            lore.add(messages.getMessage("research-tree-node-hint"));
+            rm.lore(lore);
+            rm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "recipe");
+            rm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, recipe.id());
+            root.setItemMeta(rm);
+        }
+        inv.setItem(4, root);
+
+        // ─── Prerequisite steps (slots 10..16) ───
+        if (steps.isEmpty()) {
+            ItemStack noSteps = createButton(Material.PAPER, "research-tree-no-steps-name",
+                    List.of("research-tree-no-steps-lore"), "none", "none");
+            noSteps = withIcon(noSteps, "research_no_node");
+            inv.setItem(13, noSteps);
+        } else {
+            int max = Math.min(steps.size(), 7);
+            for (int i = 0; i < max; i++) {
+                String stepId = steps.get(i);
+                CraftRecipe stepRecipe = fishApi.getCraftingRecipe(stepId);
+                ItemStack stepIcon = stepRecipe != null && stepRecipe.resultItem() != null
+                        ? stepRecipe.resultItem().clone() : new ItemStack(Material.PAPER);
+                ItemMeta sm = stepIcon.getItemMeta();
+                if (sm == null) continue;
+                List<Component> lore = new ArrayList<>(sm.lore() != null ? sm.lore() : List.of());
+                lore.add(Component.empty());
+                Map<String, String> ph = new HashMap<>();
+                ph.put("%step%", String.valueOf(i + 1));
+                ph.put("%total%", String.valueOf(steps.size()));
+                ph.put("%recipe%", stepId);
+                lore.add(messages.getMessage("research-tree-step-line", ph));
+                lore.add(messages.getMessage(i < completed
+                        ? "research-tree-step-done" : "research-tree-step-pending"));
+                lore.add(messages.getMessage("research-tree-node-hint"));
+                sm.lore(lore);
+                sm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "research_open");
+                sm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, stepId);
+                stepIcon.setItemMeta(sm);
+                inv.setItem(10 + i, stepIcon);
+            }
+        }
+
+        // ─── Unlock conditions (slots 19..25) ───
+        List<String> conditions = attributesManager != null
+                ? attributesManager.getUnlockConditions(recipe.id()) : List.of();
+        if (conditions.isEmpty()) {
+            ItemStack noConds = createButton(Material.PAPER, "research-tree-no-conditions-name",
+                    List.of("research-tree-no-conditions-lore"), "none", "none");
+            noConds = withIcon(noConds, "research_no_node");
+            inv.setItem(22, noConds);
+        } else {
+            int max = Math.min(conditions.size(), 7);
+            for (int i = 0; i < max; i++) {
+                String cond = conditions.get(i);
+                boolean met = unlockChecker != null ? unlockChecker.isSatisfied(uuid, cond) : true;
+                ItemStack cIcon = new ItemStack(met ? Material.LIME_DYE : Material.RED_DYE);
+                ItemMeta cm = cIcon.getItemMeta();
+                if (cm == null) continue;
+                cm.displayName(formatUnlockCondition(cond));
+                cm.lore(List.of(messages.getMessage(met
+                        ? "research-tree-condition-met" : "research-tree-condition-unmet")));
+                cm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
+                cm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+                GuiIconPack.apply(plugin, cIcon, cm, met ? "research_cond_met" : "research_cond_unmet");
+                cIcon.setItemMeta(cm);
+                inv.setItem(19 + i, cIcon);
+            }
+        }
+
+        // ─── Action bar + side slots ───
+        renderActionBar54(inv, player, MENU_RESEARCH, null, 0, 1, false, false, null);
+        // Centre back button returns to the research list.
+        String backMat = plugin.getConfig().getString("gui.buttons.back", "BARRIER");
+        inv.setItem(slotBackClose, createButton(parseMaterial(backMat, Material.BARRIER),
+                "research-back-name", List.of("research-back-lore"), "open_research", "none"));
+        // Tracking toggle (slot 45)
+        inv.setItem(slotInfoLeft, createButton(tracked ? Material.LIME_DYE : Material.GRAY_DYE,
+                tracked ? "research-track-on-name" : "research-track-off-name",
+                List.of("research-track-lore"), "research_track", recipe.id()));
+        // Discovery summary (slot 53)
+        ItemStack discInfo = new ItemStack(Material.BOOK);
+        ItemMeta dm = discInfo.getItemMeta();
+        if (dm != null) {
+            dm.displayName(messages.getMessage("research-discovery-name"));
+            List<Component> lore = new ArrayList<>();
+            lore.add(messages.getMessage(discovered
+                    ? "research-status-discovered" : "research-status-undiscovered"));
+            if (discoveryManager != null && discoveryManager.isEnabled()) {
+                lore.add(messages.getMessage("research-discovery-count", Map.of(
+                        "%count%", String.valueOf(discoveryManager.getDiscoveredCount(uuid)),
+                        "%total%", String.valueOf(allRecipeCount()))));
+            }
+            dm.lore(lore);
+            dm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
+            dm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            GuiIconPack.apply(plugin, discInfo, dm, "research_discovery");
+            discInfo.setItemMeta(dm);
+        }
+        inv.setItem(slotInfoRight, discInfo);
+
+        openGui(player, inv);
+    }
+
+    private int allRecipeCount() {
+        List<CraftRecipe> all = fishApi.getCraftingRecipes();
+        return all == null ? 0 : all.size();
+    }
+
+    public void handleResearchTrack(Player player, String recipeId) {
+        if (researchManager == null || !researchManager.isEnabled()) {
+            player.sendMessage(messages.getMessage("research-disabled", true));
+            return;
+        }
+        boolean now = researchManager.toggleTracked(player.getUniqueId(), recipeId);
+        Map<String, String> ph = new HashMap<>();
+        ph.put("%recipe%", recipeId);
+        player.sendMessage(messages.getMessage(now ? "research-tracked" : "research-untracked", true, ph));
+        openResearchTree(player, recipeId);
     }
 }

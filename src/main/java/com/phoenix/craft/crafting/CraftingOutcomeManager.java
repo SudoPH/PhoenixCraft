@@ -60,15 +60,30 @@ public class CraftingOutcomeManager {
         double chance = successChance(recipeId);
         if (chance >= 1.0) return true;
         if (chance <= 0.0) return false;
-        return ThreadLocalRandom.current().nextDouble() < chance;
+        return CraftFormulas.rollChance(chance, ThreadLocalRandom.current().nextDouble());
     }
 
     /** Roll the F5 critical success check. */
     public boolean rollCrit(String recipeId) {
-        double chance = critChance(recipeId);
+        return rollCrit(recipeId, 0.0);
+    }
+
+    /**
+     * Roll the F5 critical success check with an extra flat chance bonus
+     * (e.g. Rodsmith specialization). The combined chance is clamped to 1.0.
+     */
+    public boolean rollCrit(String recipeId, double bonusChance) {
+        double chance = Math.min(1.0, Math.max(0.0, critChance(recipeId) + bonusChance));
         if (chance <= 0.0) return false;
         if (chance >= 1.0) return true;
-        return ThreadLocalRandom.current().nextDouble() < chance;
+        return CraftFormulas.rollChance(chance, ThreadLocalRandom.current().nextDouble());
+    }
+
+    /** Roll the F4 success check with an explicit chance override. */
+    public boolean rollSuccessWithChance(double chance) {
+        if (chance >= 1.0) return true;
+        if (chance <= 0.0) return false;
+        return CraftFormulas.rollChance(chance, ThreadLocalRandom.current().nextDouble());
     }
 
     /** True if a failed roll should still consume the recipe ingredients. */
@@ -78,16 +93,12 @@ public class CraftingOutcomeManager {
 
     /** Extra result copies granted on crit for {@code baseCrafts} normal crafts. */
     public int critExtraResultCount(String recipeId, int baseCrafts) {
-        int mult = (int) Math.round(attributes.getCritOutputMultiplier(recipeId));
-        if (mult <= 1 || baseCrafts <= 0) return 0;
-        return baseCrafts * (mult - 1);
+        return CraftFormulas.critExtraResults(baseCrafts, attributes.getCritOutputMultiplier(recipeId));
     }
 
     /** Bonus XP granted on crit for {@code baseXp} normal XP. */
     public int critBonusXp(String recipeId, int baseXp) {
-        int mult = (int) Math.round(attributes.getCritXpMultiplier(recipeId));
-        if (mult <= 1 || baseXp <= 0) return 0;
-        return baseXp * (mult - 1);
+        return CraftFormulas.critBonusXp(baseXp, attributes.getCritXpMultiplier(recipeId));
     }
 
     /**
@@ -95,9 +106,7 @@ public class CraftingOutcomeManager {
      * the nearest whole item, always at least 1 for a positive base amount.
      */
     public static int scaledAmount(int baseAmount, double scale) {
-        if (baseAmount <= 0) return 0;
-        if (scale <= 0.0 || scale == 1.0) return baseAmount;
-        return Math.max(1, (int) Math.round(baseAmount * scale));
+        return CraftFormulas.scaledAmount(baseAmount, scale);
     }
 
     /**

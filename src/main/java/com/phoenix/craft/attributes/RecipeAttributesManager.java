@@ -116,9 +116,7 @@ public class RecipeAttributesManager {
         double lvlFactor = cfg.getDouble(base + ".level-factor", 0.0);
         double min = cfg.getDouble(base + ".min", 0.1);
         double max = cfg.getDouble(base + ".max", 2.0);
-        if (lvlFactor == 0.0) return 1.0; // feature off for this recipe
-        double scale = b - (lvlFactor * playerLevel);
-        return Math.max(min, Math.min(max, scale));
+        return com.phoenix.craft.crafting.CraftFormulas.materialScale(b, lvlFactor, min, max, playerLevel);
     }
 
     // =====================================================================

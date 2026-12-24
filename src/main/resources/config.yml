@@ -339,6 +339,28 @@ gui:
         action: "open_coop"
         value: "none"
         feature: "crafting-coop"
+      # v1.3.0 — player experience icons
+      - slot: 20
+        material: "WRITABLE_BOOK"
+        name-key: "main-menu-orders-name"
+        lore-keys: ["main-menu-orders-lore-1", "main-menu-orders-lore-2"]
+        action: "open_orders"
+        value: "none"
+        feature: "artisan-board"
+      - slot: 19
+        material: "EXPERIENCE_BOTTLE"
+        name-key: "main-menu-spec-name"
+        lore-keys: ["main-menu-spec-lore-1", "main-menu-spec-lore-2"]
+        action: "open_specializations"
+        value: "none"
+        feature: "specializations"
+      - slot: 28
+        material: "SPYGLASS"
+        name-key: "main-menu-research-name"
+        lore-keys: ["main-menu-research-lore-1", "main-menu-research-lore-2"]
+        action: "open_research"
+        value: "none"
+        feature: "research-tree"
 
   # ============================================================
   # v1.2.0 — Recipe Detail Slot Map
@@ -1055,12 +1077,26 @@ features:
     enabled: true
     max-per-player: 100
     tick-interval: 1
+    action-bar: true
   crafting-coop:
     enabled: true
   recipe-decay:
     enabled: false
     days-until-forgotten: 30
   crafting-animation:
+    enabled: true
+  # v1.2.1 — PlaceholderAPI bridge (only active when PlaceholderAPI is installed)
+  placeholderapi:
+    enabled: true
+
+  # ─── v1.3.0 player experience ───
+  artisan-board:
+    enabled: true
+  specializations:
+    enabled: true
+  research-tree:
+    enabled: true
+  missing-materials-helper:
     enabled: true
 
   # ─── v1.1.0 GUI feature toggles ───
@@ -1104,6 +1140,13 @@ features:
       enabled: true
     coop-crafting-button:
       enabled: false
+    # v1.3.0 — optional combined GUI icon pack (CMD range 60000-60999 reserved)
+    # When enabled, GUI buttons/tabs receive custom-model-data values that the
+    # merged PhoenixFish + PhoenixCraft resource pack maps to pixel-art icons.
+    # Vanilla clients / packs without these entries simply ignore the CMD and
+    # keep the original material (fully optional).
+    icon-pack:
+      enabled: true
 
 
 # ============================================================
@@ -1133,3 +1176,138 @@ crafting-modifiers:
     enabled: true
     per-level-reduction: 0.01
     min-scale: 0.1
+
+
+# ============================================================
+# v1.3.0 — Artisan Board (daily / weekly crafting orders)
+# ============================================================
+# Orders are drawn deterministically from the pool for each day / ISO week.
+# Supported types: craft-total, craft-recipe, craft-category, critical
+# target: recipe id (craft-recipe) or category id (craft-category)
+# ============================================================
+artisan-board:
+  enabled: true
+  timezone: "UTC"
+  daily-count: 3
+  weekly-count: 2
+  pool:
+    - id: daily_craft_5
+      period: daily
+      type: craft-total
+      amount: 5
+      xp: 60
+      money: 150.0
+      items:
+        - material: STICK
+          amount: 8
+    - id: daily_rods_3
+      period: daily
+      type: craft-category
+      target: rod
+      amount: 3
+      xp: 100
+      money: 200.0
+    - id: daily_baits_5
+      period: daily
+      type: craft-category
+      target: bait
+      amount: 5
+      xp: 80
+      money: 120.0
+      items:
+        - material: STRING
+          amount: 6
+    - id: daily_hardwood_2
+      period: daily
+      type: craft-recipe
+      target: hardwood_rod
+      amount: 2
+      xp: 80
+      money: 100.0
+    - id: weekly_craft_25
+      period: weekly
+      type: craft-total
+      amount: 25
+      xp: 400
+      money: 1000.0
+      items:
+        - material: DIAMOND
+          amount: 1
+    - id: weekly_rods_10
+      period: weekly
+      type: craft-category
+      target: rod
+      amount: 10
+      xp: 500
+      money: 1200.0
+    - id: weekly_critical_1
+      period: weekly
+      type: critical
+      amount: 1
+      xp: 300
+      money: 500.0
+
+# ============================================================
+# v1.3.0 — Crafting Specializations
+# ============================================================
+specializations:
+  enabled: true
+  # Cost to switch from one specialization to another. First pick is free.
+  switch-cost: 100.0
+  rodsmith:
+    crit-bonus: 0.05
+    xp-bonus-percent: 10.0
+  baitmaster:
+    extra-yield-chance: 0.25
+    extra-yield-amount: 1
+    material-save-chance: 0.25
+  artisan:
+    failure-reduction: 0.10
+    fee-discount-percent: 15.0
+
+# ============================================================
+# v1.3.0 — Research / Recipe Tree GUI
+# ============================================================
+research-tree:
+  enabled: true
+
+# ============================================================
+# v1.3.0 — Missing-materials helper (recipe detail screen)
+# ============================================================
+missing-materials:
+  enabled: true
+  default-price: 5.0
+  prices:
+    STICK: 1.0
+    STRING: 2.0
+    IRON_INGOT: 10.0
+    GOLD_INGOT: 20.0
+    DIAMOND: 50.0
+    COPPER_INGOT: 6.0
+    AMETHYST_SHARD: 25.0
+    PRISMARINE_SHARD: 15.0
+    NETHERITE_INGOT: 250.0
+
+
+# ============================================================
+# v1.3.0 — Optional GUI Icon Pack (combined with PhoenixFish pack)
+# ============================================================
+# PhoenixCraft reserves custom-model-data 60000-60999 for GUI icons.
+# Build the combined pack:
+#   cd PhoenixCraft-source && python3 tools/iconpack/generate.py
+#   cd ../PhoenixFish-repo && python3 tools/resourcepack/build.py
+# Then install the single merged PhoenixFish-ResourcePack-*.zip.
+# Without the pack, vanilla clients fall back to the configured materials.
+resource-pack:
+  gui-icons:
+    enabled: true
+    # Optional per-icon CMD overrides (must stay inside 60000-60999).
+    # Keys: nav_prev, nav_next, nav_back, search, filter, sort, favorites,
+    # favorite_on, favorite_off, tab_rod, tab_bait, tab_category, orders, spec,
+    # research, stats, achievements, recipes, queue, table, coop, craft,
+    # craft_close, craft_max, craft_disabled, batch_preview, queue_add,
+    # queue_pause, queue_resume, queue_repeat_on, queue_repeat_off,
+    # table_picker, table_autofill, table_clear, spec_rodsmith, spec_baitmaster,
+    # spec_artisan, research_track_on, research_track_off, research_discovery
+    # custom-model-data:
+    #   craft: 60050

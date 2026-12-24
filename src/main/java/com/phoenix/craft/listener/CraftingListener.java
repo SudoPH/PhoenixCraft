@@ -16,6 +16,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.inventory.EquipmentSlot;
@@ -88,6 +89,7 @@ public class CraftingListener implements Listener {
 
         // Detect shift-click for bulk crafting
         boolean shiftClick = event.getClick() != null && event.getClick().isShiftClick();
+        boolean rightClick = event.getClick() != null && event.getClick().isRightClick();
 
         switch (action) {
             case "main" -> gui.openMainMenu(player);
@@ -204,6 +206,35 @@ public class CraftingListener implements Listener {
                     gui.openMainMenu(player);
                 }
             }
+            // ─── v1.3.0 — Artisan Board / Specializations / Research / Queue / Table QoL ───
+            case "open_orders" -> gui.openOrdersMenu(player);
+            case "artisan_claim" -> {
+                if (value != null) gui.handleOrderClaim(player, value);
+            }
+            case "open_specializations" -> gui.openSpecializationsMenu(player);
+            case "spec_select" -> {
+                if (value != null) gui.handleSpecializationSelect(player, value);
+            }
+            case "open_research" -> gui.openResearchList(player, 0);
+            case "research_open" -> {
+                if (value != null) gui.openResearchTree(player, value);
+            }
+            case "research_track" -> {
+                if (value != null) gui.handleResearchTrack(player, value);
+            }
+            case "queue_toggle_pause" -> gui.handleQueueTogglePause(player);
+            case "queue_toggle_repeat" -> gui.handleQueueToggleRepeat(player);
+            case "queue_entry_click" -> {
+                if (value != null) {
+                    try {
+                        gui.handleQueueEntryClick(player, Integer.parseInt(value), shiftClick, rightClick);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            case "table_pick" -> {
+                if (value != null) gui.handleTablePick(player, value);
+            }
             case "close" -> player.closeInventory();
             case "none" -> { /* informational item, do nothing */ }
             default -> { /* unknown action, ignore */ }
@@ -242,6 +273,9 @@ public class CraftingListener implements Listener {
             case "favorites" -> gui.openFavoritesMenu(player, page);
             case "search" -> gui.openSearchPage(player, page);
             case "queue" -> gui.openQueueMenu(player, page);
+            case "research" -> gui.openResearchList(player, page);
+            case "orders" -> gui.openOrdersMenu(player, page);
+            case "table_picker" -> gui.openTablePicker(player, page);
             default -> { /* unknown menu type, ignore */ }
         }
     }
@@ -314,12 +348,17 @@ public class CraftingListener implements Listener {
         }
         if (clicked.equals(topInv)) {
             int rawSlot = event.getRawSlot();
+            boolean shiftClick = event.getClick() != null && event.getClick().isShiftClick();
             for (int gridSlot : table.getGridSlots()) {
                 if (gridSlot == rawSlot) {
                     // Grid slots behave like normal inventory slots so items
                     // can be placed/picked up. Shift-click is blocked so items
                     // never land in border/button slots.
                     event.setCancelled(event.isShiftClick());
+                    // v1.3.0 — refresh the matching-recipe preview next tick.
+                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                        if (player.isOnline()) gui.updateTablePreview(player, topInv);
+                    });
                     return;
                 }
             }
@@ -331,7 +370,10 @@ public class CraftingListener implements Listener {
             String action = meta.getPersistentDataContainer().get(actionKey, PersistentDataType.STRING);
             if (action == null) return;
             switch (action) {
-                case "table_craft" -> gui.handleTableCraft(player, topInv);
+                case "table_craft" -> gui.handleTableCraft(player, topInv, shiftClick);
+                case "table_picker" -> gui.openTablePicker(player);
+                case "table_autofill" -> gui.handleTableAutoFill(player, topInv);
+                case "table_clear" -> gui.handleTableClear(player, topInv);
                 case "close" -> player.closeInventory();
                 default -> { /* informational slot */ }
             }
@@ -350,6 +392,18 @@ public class CraftingListener implements Listener {
                 && holder.getScreenType() == CraftingGUIHolder.ScreenType.TABLE
                 && event.getPlayer() instanceof Player player) {
             gui.returnTableItems(player, top);
+        }
+    }
+
+    /**
+     * v1.3.0 — restore PhoenixCraft's GUI snapshot after PhoenixFish's
+     * ItemFixer (NORMAL priority) rewrote rod-based buttons/icons on open.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onGuiOpen(InventoryOpenEvent event) {
+        Inventory top = event.getInventory();
+        if (top != null && top.getHolder() instanceof CraftingGUIHolder) {
+            gui.restoreOpenSnapshot(top);
         }
     }
 

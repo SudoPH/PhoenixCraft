@@ -125,6 +125,9 @@ public class CraftCommand implements CommandExecutor {
             case "table", "masa" -> gui.openCraftingTable(player);
             case "queue", "kuyruk" -> handleQueue(player, args);
             case "coop", "ortak" -> handleCoop(player, args);
+            case "orders", "board", "siparisler" -> gui.openOrdersMenu(player);
+            case "spec", "specialization", "specializations", "uzmanlik" -> gui.openSpecializationsMenu(player);
+            case "tree", "research", "arastirma" -> handleResearch(player, args);
             case "sell", "sat" -> handleSell(player, args);
             case "giverecipe", "givetarif" -> handleGiveRecipe(player, args);
             case "help", "?" -> sendHelp(player);
@@ -738,13 +741,72 @@ public class CraftCommand implements CommandExecutor {
                 gui.handleQueueAdd(player, args[2].toLowerCase(Locale.ROOT), count);
             }
             case "cancel", "iptal" -> {
-                int removed = queueManager.cancelAll(player.getUniqueId());
-                Map<String, String> ph = new HashMap<>();
-                ph.put("%count%", String.valueOf(removed));
-                player.sendMessage(messages.getMessage("queue-cancelled", true, ph));
+                if (args.length >= 3) {
+                    try {
+                        int index = Integer.parseInt(args[2]) - 1;
+                        boolean ok = queueManager.cancelEntry(player.getUniqueId(), index);
+                        player.sendMessage(messages.getMessage(
+                                ok ? "queue-entry-cancelled" : "queue-entry-not-found", true));
+                    } catch (NumberFormatException e) {
+                        player.sendMessage(messages.getMessage("queue-usage", true));
+                    }
+                } else {
+                    int removed = queueManager.cancelAll(player.getUniqueId());
+                    Map<String, String> ph = new HashMap<>();
+                    ph.put("%count%", String.valueOf(removed));
+                    player.sendMessage(messages.getMessage("queue-cancelled", true, ph));
+                }
+            }
+            case "pause", "duraklat" -> {
+                queueManager.setPaused(player.getUniqueId(), true);
+                player.sendMessage(messages.getMessage("queue-paused", true));
+            }
+            case "resume", "devam" -> {
+                queueManager.setPaused(player.getUniqueId(), false);
+                player.sendMessage(messages.getMessage("queue-resumed", true));
+            }
+            case "repeat", "tekrar" -> {
+                boolean on = queueManager.toggleAutoRepeat(player.getUniqueId());
+                player.sendMessage(messages.getMessage(
+                        on ? "queue-repeat-enabled" : "queue-repeat-disabled", true));
+            }
+            case "reorder", "move", "tasi" -> {
+                if (args.length < 4) {
+                    player.sendMessage(messages.getMessage("queue-usage", true));
+                    return;
+                }
+                try {
+                    int from = Integer.parseInt(args[2]) - 1;
+                    int to = Integer.parseInt(args[3]) - 1;
+                    boolean ok = queueManager.moveEntry(player.getUniqueId(), from, to);
+                    player.sendMessage(messages.getMessage(
+                            ok ? "queue-entry-moved" : "queue-entry-not-found", true));
+                } catch (NumberFormatException e) {
+                    player.sendMessage(messages.getMessage("queue-usage", true));
+                }
             }
             default -> player.sendMessage(messages.getMessage("queue-usage", true));
         }
+    }
+
+    /** v1.3.0 — /pcraft tree [recipe-id] opens the research list or a recipe tree. */
+    private void handleResearch(Player player, String[] args) {
+        if (plugin.getResearchManager() == null || !plugin.getResearchManager().isEnabled()) {
+            player.sendMessage(messages.getMessage("research-disabled", true));
+            return;
+        }
+        if (args.length < 2) {
+            gui.openResearchList(player, 0);
+            return;
+        }
+        String recipeId = args[1].toLowerCase(Locale.ROOT);
+        if (plugin.getFishApi() == null || plugin.getFishApi().getCraftingRecipe(recipeId) == null) {
+            Map<String, String> ph = new HashMap<>();
+            ph.put("%recipe_id%", recipeId);
+            player.sendMessage(messages.getMessage("craft-not-found", true, ph));
+            return;
+        }
+        gui.openResearchTree(player, recipeId);
     }
 
     private void handleCoop(Player player, String[] args) {
@@ -894,6 +956,15 @@ public class CraftCommand implements CommandExecutor {
         }
         if (FeatureFlags.isEnabled(plugin, "crafting-coop")) {
             player.sendMessage(messages.getMessage("command-help-coop", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "artisan-board")) {
+            player.sendMessage(messages.getMessage("command-help-orders", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "specializations")) {
+            player.sendMessage(messages.getMessage("command-help-spec", false));
+        }
+        if (FeatureFlags.isEnabled(plugin, "research-tree")) {
+            player.sendMessage(messages.getMessage("command-help-research", false));
         }
         player.sendMessage(messages.getMessage("command-help-sell", false));
         if (player.hasPermission("phoenixcraft.admin")) {

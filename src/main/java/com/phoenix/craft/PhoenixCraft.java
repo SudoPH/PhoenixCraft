@@ -1,12 +1,14 @@
 package com.phoenix.craft;
 
 import com.phoenix.craft.achievements.AchievementManager;
+import com.phoenix.craft.api.PhoenixCraftAPI;
 import com.phoenix.craft.attributes.RecipeAttributesManager;
 import com.phoenix.craft.batch.BatchPreviewManager;
 import com.phoenix.craft.blackmarket.BlackMarketManager;
 import com.phoenix.craft.command.CraftCommand;
 import com.phoenix.craft.command.CraftTabCompleter;
 import com.phoenix.craft.config.FeatureFlags;
+import com.phoenix.craft.config.ManagerLifecycle;
 import com.phoenix.craft.coop.CoopManager;
 import com.phoenix.craft.crafting.CraftingAnimationManager;
 import com.phoenix.craft.crafting.CraftingOutcomeManager;
@@ -17,8 +19,12 @@ import com.phoenix.craft.discovery.DiscoveryManager;
 import com.phoenix.craft.economy.EconomyManager;
 import com.phoenix.craft.favorites.FavoritesManager;
 import com.phoenix.craft.gui.CraftingGUIManager;
+import com.phoenix.craft.integration.PlaceholderSupport;
 import com.phoenix.craft.listener.CraftingListener;
+import com.phoenix.craft.orders.ArtisanBoardManager;
 import com.phoenix.craft.queue.CraftingQueueManager;
+import com.phoenix.craft.research.ResearchManager;
+import com.phoenix.craft.specialization.SpecializationManager;
 import com.phoenix.craft.recipes.RecipeManager;
 import com.phoenix.craft.rental.RentalManager;
 import com.phoenix.craft.stats.StatsManager;
@@ -37,6 +43,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.HashMap;
@@ -86,6 +93,15 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
     private CraftingAnimationManager animationManager;
 
     private CraftCommand command;
+
+    // v1.2.1 — public API service + soft PlaceholderAPI bridge
+    private PhoenixCraftAPI api;
+    private PlaceholderSupport placeholderSupport;
+
+    // v1.3.0 — player experience managers
+    private ArtisanBoardManager artisanBoardManager;
+    private SpecializationManager specializationManager;
+    private ResearchManager researchManager;
 
     @Override
     public void onEnable() {
@@ -140,6 +156,12 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         syncAdvancedManagers(true);
         rebindManagers();
 
+        // 6b. Public API service + PlaceholderAPI bridge (soft dependency)
+        this.api = new PhoenixCraftAPI(this);
+        Bukkit.getServicesManager().register(PhoenixCraftAPI.class, this.api, this, ServicePriority.Normal);
+        this.placeholderSupport = new PlaceholderSupport(this);
+        this.placeholderSupport.sync();
+
         // 7. Register listeners (always — the listener exits immediately when
         //    the clicked inventory isn't a PhoenixCraft GUI).
         Bukkit.getPluginManager().registerEvents(
@@ -184,109 +206,159 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
      */
     private void syncCoreManagers(boolean initial) {
         // stats
-        if (FeatureFlags.isEnabled(this, "stats")) {
-            if (statsManager == null) {
-                this.statsManager = new StatsManager(this);
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "stats"), statsManager != null)) {
+            case CREATE -> this.statsManager = new StatsManager(this);
+            case SHUTDOWN -> {
+                statsManager.shutdown();
+                this.statsManager = null;
+                getLogger().info("StatsManager disabled — shut down.");
             }
-        } else if (statsManager != null) {
-            statsManager.shutdown();
-            this.statsManager = null;
-            getLogger().info("StatsManager disabled — shut down.");
-        } else if (initial) {
-            getLogger().info("StatsManager disabled by features.stats.enabled=false — zero overhead.");
+            case NONE -> {
+                if (initial) getLogger().info("StatsManager disabled by features.stats.enabled=false — zero overhead.");
+            }
+            default -> { }
         }
 
         // achievements (depends on stats)
-        if (FeatureFlags.isEnabled(this, "achievements")) {
-            if (achievementManager == null) {
-                this.achievementManager = new AchievementManager(this, statsManager, messageManager);
-            } else {
-                achievementManager.setStatsManager(statsManager);
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "achievements"), achievementManager != null)) {
+            case CREATE -> this.achievementManager = new AchievementManager(this, statsManager, messageManager);
+            case KEEP -> achievementManager.setStatsManager(statsManager);
+            case SHUTDOWN -> {
+                achievementManager.shutdown();
+                this.achievementManager = null;
+                getLogger().info("AchievementManager disabled — shut down.");
             }
-        } else if (achievementManager != null) {
-            achievementManager.shutdown();
-            this.achievementManager = null;
-            getLogger().info("AchievementManager disabled — shut down.");
-        } else if (initial) {
-            getLogger().info("AchievementManager disabled by features.achievements.enabled=false — zero overhead.");
+            case NONE -> {
+                if (initial) getLogger().info("AchievementManager disabled by features.achievements.enabled=false — zero overhead.");
+            }
         }
 
         // economy
-        if (FeatureFlags.isEnabled(this, "economy")) {
-            if (economyManager == null) {
-                this.economyManager = new EconomyManager(this, fishApi);
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "economy"), economyManager != null)) {
+            case CREATE -> this.economyManager = new EconomyManager(this, fishApi);
+            case SHUTDOWN -> {
+                this.economyManager = null;
+                getLogger().info("EconomyManager disabled by features.economy.enabled=false — zero overhead.");
             }
-        } else if (economyManager != null) {
-            this.economyManager = null;
-            getLogger().info("EconomyManager disabled by features.economy.enabled=false — zero overhead.");
-        } else if (initial) {
-            getLogger().info("EconomyManager disabled by features.economy.enabled=false — zero overhead.");
+            case NONE -> {
+                if (initial) getLogger().info("EconomyManager disabled by features.economy.enabled=false — zero overhead.");
+            }
+            default -> { }
         }
 
         // recipe-sharing
-        if (FeatureFlags.isEnabled(this, "recipe-sharing")) {
-            if (recipeManager == null) {
-                this.recipeManager = new RecipeManager(this, fishApi, messageManager);
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "recipe-sharing"), recipeManager != null)) {
+            case CREATE -> this.recipeManager = new RecipeManager(this, fishApi, messageManager);
+            case SHUTDOWN -> {
+                recipeManager.shutdown();
+                this.recipeManager = null;
+                getLogger().info("RecipeManager disabled — shut down.");
             }
-        } else if (recipeManager != null) {
-            recipeManager.shutdown();
-            this.recipeManager = null;
-            getLogger().info("RecipeManager disabled — shut down.");
-        } else if (initial) {
-            getLogger().info("RecipeManager disabled by features.recipe-sharing.enabled=false — zero overhead.");
+            case NONE -> {
+                if (initial) getLogger().info("RecipeManager disabled by features.recipe-sharing.enabled=false — zero overhead.");
+            }
+            default -> { }
         }
 
         // discovery
-        if (FeatureFlags.isEnabled(this, "discovery")) {
-            if (discoveryManager == null) {
-                this.discoveryManager = new DiscoveryManager(this, messageManager);
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "discovery"), discoveryManager != null)) {
+            case CREATE -> this.discoveryManager = new DiscoveryManager(this, messageManager);
+            case SHUTDOWN -> {
+                discoveryManager.shutdown();
+                this.discoveryManager = null;
+                getLogger().info("DiscoveryManager disabled — shut down.");
             }
-        } else if (discoveryManager != null) {
-            discoveryManager.shutdown();
-            this.discoveryManager = null;
-            getLogger().info("DiscoveryManager disabled — shut down.");
-        } else if (initial) {
-            getLogger().info("DiscoveryManager disabled by features.discovery.enabled=false — zero overhead.");
+            case NONE -> {
+                if (initial) getLogger().info("DiscoveryManager disabled by features.discovery.enabled=false — zero overhead.");
+            }
+            default -> { }
         }
 
         // black market
-        if (FeatureFlags.isEnabled(this, "blackmarket")) {
-            if (blackMarketManager == null) {
-                this.blackMarketManager = new BlackMarketManager(this, fishApi);
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "blackmarket"), blackMarketManager != null)) {
+            case CREATE -> this.blackMarketManager = new BlackMarketManager(this, fishApi);
+            case SHUTDOWN -> {
+                blackMarketManager.shutdown();
+                this.blackMarketManager = null;
+                getLogger().info("BlackMarketManager disabled — shut down.");
             }
-        } else if (blackMarketManager != null) {
-            blackMarketManager.shutdown();
-            this.blackMarketManager = null;
-            getLogger().info("BlackMarketManager disabled — shut down.");
-        } else if (initial) {
-            getLogger().info("BlackMarketManager disabled by features.blackmarket.enabled=false — zero overhead.");
+            case NONE -> {
+                if (initial) getLogger().info("BlackMarketManager disabled by features.blackmarket.enabled=false — zero overhead.");
+            }
+            default -> { }
         }
 
         // recipe rental
-        if (FeatureFlags.isEnabled(this, "recipe-rental")) {
-            if (rentalManager == null) {
-                this.rentalManager = new RentalManager(this, fishApi, messageManager);
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "recipe-rental"), rentalManager != null)) {
+            case CREATE -> this.rentalManager = new RentalManager(this, fishApi, messageManager);
+            case SHUTDOWN -> {
+                rentalManager.shutdown();
+                this.rentalManager = null;
+                getLogger().info("RentalManager disabled — shut down.");
             }
-        } else if (rentalManager != null) {
-            rentalManager.shutdown();
-            this.rentalManager = null;
-            getLogger().info("RentalManager disabled — shut down.");
-        } else if (initial) {
-            getLogger().info("RentalManager disabled by features.recipe-rental.enabled=false — zero overhead.");
+            case NONE -> {
+                if (initial) getLogger().info("RentalManager disabled by features.recipe-rental.enabled=false — zero overhead.");
+            }
+            default -> { }
         }
 
         // favorites
-        if (FeatureFlags.isEnabled(this, "favorites")) {
-            if (favoritesManager == null) {
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "favorites"), favoritesManager != null)) {
+            case CREATE -> {
                 this.favoritesManager = new FavoritesManager(this);
                 this.favoritesManager.load();
             }
-        } else if (favoritesManager != null) {
-            favoritesManager.shutdown();
-            this.favoritesManager = null;
-            getLogger().info("FavoritesManager disabled — shut down.");
-        } else if (initial) {
-            getLogger().info("FavoritesManager disabled by features.favorites.enabled=false — zero overhead.");
+            case SHUTDOWN -> {
+                favoritesManager.shutdown();
+                this.favoritesManager = null;
+                getLogger().info("FavoritesManager disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("FavoritesManager disabled by features.favorites.enabled=false — zero overhead.");
+            }
+            default -> { }
+        }
+
+        // v1.3.0 — Artisan Board (daily / weekly crafting orders)
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "artisan-board"), artisanBoardManager != null)) {
+            case CREATE -> this.artisanBoardManager = new ArtisanBoardManager(this, this::getFishApi);
+            case SHUTDOWN -> {
+                artisanBoardManager.shutdown();
+                this.artisanBoardManager = null;
+                getLogger().info("ArtisanBoardManager disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("ArtisanBoardManager disabled by features.artisan-board.enabled=false — zero overhead.");
+            }
+            default -> { }
+        }
+
+        // v1.3.0 — Crafting specializations
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "specializations"), specializationManager != null)) {
+            case CREATE -> this.specializationManager = new SpecializationManager(this, this::getFishApi);
+            case SHUTDOWN -> {
+                specializationManager.shutdown();
+                this.specializationManager = null;
+                getLogger().info("SpecializationManager disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("SpecializationManager disabled by features.specializations.enabled=false — zero overhead.");
+            }
+            default -> { }
+        }
+
+        // v1.3.0 — Research / recipe tree tracking
+        switch (ManagerLifecycle.decide(FeatureFlags.isEnabled(this, "research-tree"), researchManager != null)) {
+            case CREATE -> this.researchManager = new ResearchManager(this);
+            case SHUTDOWN -> {
+                researchManager.shutdown();
+                this.researchManager = null;
+                getLogger().info("ResearchManager disabled — shut down.");
+            }
+            case NONE -> {
+                if (initial) getLogger().info("ResearchManager disabled by features.research-tree.enabled=false — zero overhead.");
+            }
+            default -> { }
         }
     }
 
@@ -317,9 +389,11 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             this.attributesManager = null;
         }
 
-        // F4/F5 outcome rolls
-        if (attributesManager != null && (FeatureFlags.isEnabled(this, "success-failure-rate")
-                || FeatureFlags.isEnabled(this, "critical-success"))) {
+        // F4/F5 outcome rolls (requires the attributes manager)
+        if (ManagerLifecycle.shouldEnable(
+                FeatureFlags.isEnabled(this, "success-failure-rate")
+                        || FeatureFlags.isEnabled(this, "critical-success"),
+                attributesManager != null)) {
             if (outcomeManager == null) {
                 this.outcomeManager = new CraftingOutcomeManager(this, this::getFishApi, attributesManager);
             }
@@ -328,7 +402,8 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         }
 
         // F8 conditional unlock
-        if (attributesManager != null && FeatureFlags.isEnabled(this, "conditional-unlock")) {
+        if (ManagerLifecycle.shouldEnable(FeatureFlags.isEnabled(this, "conditional-unlock"),
+                attributesManager != null)) {
             if (unlockChecker == null) {
                 this.unlockChecker = new UnlockConditionChecker(this, this::getFishApi,
                         attributesManager, statsManager, discoveryManager);
@@ -339,7 +414,8 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         }
 
         // F6 multi-step
-        if (attributesManager != null && FeatureFlags.isEnabled(this, "multi-step")) {
+        if (ManagerLifecycle.shouldEnable(FeatureFlags.isEnabled(this, "multi-step"),
+                attributesManager != null)) {
             if (multiStepManager == null) {
                 this.multiStepManager = new MultiStepManager(this, this::getFishApi, attributesManager);
             }
@@ -360,7 +436,8 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         }
 
         // F12 recipe decay (requires recipe-sharing)
-        if (FeatureFlags.isEnabled(this, "recipe-decay") && recipeManager != null) {
+        if (ManagerLifecycle.shouldEnable(FeatureFlags.isEnabled(this, "recipe-decay"),
+                recipeManager != null)) {
             if (decayManager == null) {
                 this.decayManager = new RecipeDecayManager(this, recipeManager);
             }
@@ -442,6 +519,14 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             guiManager.setTableManager(tableManager);
             guiManager.setBatchPreviewManager(batchPreviewManager);
             guiManager.setQueueManager(queueManager);
+            guiManager.setArtisanBoardManager(artisanBoardManager);
+            guiManager.setSpecializationManager(specializationManager);
+            guiManager.setResearchManager(researchManager);
+        }
+        // Artisan fee discount: register a live provider on EconomyManager.
+        if (economyManager != null) {
+            economyManager.setFeeDiscountPercentProvider(uuid ->
+                    specializationManager != null ? specializationManager.feeDiscountPercent(uuid) : 0.0);
         }
         if (command != null) {
             command.refreshManagers();
@@ -450,6 +535,13 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        // Remove public API service + PlaceholderAPI expansion first so other
+        // plugins never call into half-shut-down managers.
+        if (placeholderSupport != null) {
+            placeholderSupport.unregister();
+        }
+        Bukkit.getServicesManager().unregisterAll(this);
+
         // Close any open crafting GUIs first (the F2 table GUI returns its
         // grid items via the InventoryCloseEvent listener).
         if (guiManager != null) {
@@ -492,6 +584,15 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         }
         if (coopManager != null) {
             coopManager.clear();
+        }
+        if (artisanBoardManager != null) {
+            artisanBoardManager.shutdown();
+        }
+        if (specializationManager != null) {
+            specializationManager.shutdown();
+        }
+        if (researchManager != null) {
+            researchManager.shutdown();
         }
 
         if (messageManager != null) {
@@ -538,6 +639,15 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
             }
             if (queueManager != null) {
                 queueManager.save();
+            }
+            if (artisanBoardManager != null) {
+                artisanBoardManager.save();
+            }
+            if (specializationManager != null) {
+                specializationManager.save();
+            }
+            if (researchManager != null) {
+                researchManager.save();
             }
         }, intervalTicks, intervalTicks);
     }
@@ -596,6 +706,15 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         return fishApi;
     }
 
+    /** Public PhoenixCraftAPI registered in Bukkit's ServicesManager. */
+    public PhoenixCraftAPI getPhoenixCraftAPI() {
+        return api;
+    }
+
+    public PlaceholderSupport getPlaceholderSupport() {
+        return placeholderSupport;
+    }
+
     public CraftingGUIManager getGuiManager() {
         return guiManager;
     }
@@ -648,6 +767,10 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
     public RecipeDecayManager getDecayManager() { return decayManager; }
     public CraftingAnimationManager getAnimationManager() { return animationManager; }
 
+    public ArtisanBoardManager getArtisanBoardManager() { return artisanBoardManager; }
+    public SpecializationManager getSpecializationManager() { return specializationManager; }
+    public ResearchManager getResearchManager() { return researchManager; }
+
     /**
      * Reload PhoenixCraft config + language files. Called by /pcraft reload.
      *
@@ -673,6 +796,8 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         syncCoreManagers(false);
         syncAdvancedManagers(false);
         rebindManagers();
+        if (artisanBoardManager != null) artisanBoardManager.reload();
+        if (placeholderSupport != null) placeholderSupport.sync();
 
         // Step 4: clear stale pending searches and close open GUIs so menus
         // are rebuilt with fresh manager references / config values.
@@ -714,6 +839,10 @@ public final class PhoenixCraft extends JavaPlugin implements Listener {
         }
         if (favoritesManager != null) {
             getLogger().info("FavoritesManager after reload: enabled=" + favoritesManager.isEnabled());
+        }
+        if (placeholderSupport != null) {
+            getLogger().info("PlaceholderAPI integration after reload: registered="
+                    + placeholderSupport.isRegistered());
         }
         getLogger().info("PhoenixCraft reload complete — managers synced with feature flags.");
     }

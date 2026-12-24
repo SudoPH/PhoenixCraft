@@ -1,0 +1,449 @@
+{
+  "namespace": "phoenixcraft",
+  "pack_version": "1.3.0",
+  "range": [
+    60000,
+    60999
+  ],
+  "materials": {
+    "ARROW": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60001,
+          "model": "phoenixcraft:item/gui_nav_prev"
+        },
+        {
+          "threshold": 60002,
+          "model": "phoenixcraft:item/gui_nav_next"
+        },
+        {
+          "threshold": 60003,
+          "model": "phoenixcraft:item/gui_nav_back"
+        }
+      ]
+    },
+    "COMPASS": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60004,
+          "model": "phoenixcraft:item/gui_search"
+        }
+      ]
+    },
+    "HOPPER": {
+      "is_item_form": false,
+      "entries": [
+        {
+          "threshold": 60005,
+          "model": "phoenixcraft:item/gui_filter"
+        },
+        {
+          "threshold": 60026,
+          "model": "phoenixcraft:item/gui_queue"
+        },
+        {
+          "threshold": 60055,
+          "model": "phoenixcraft:item/gui_queue_add"
+        },
+        {
+          "threshold": 60091,
+          "model": "phoenixcraft:item/gui_table_autofill"
+        },
+        {
+          "threshold": 60150,
+          "model": "phoenixcraft:item/gui_queue_empty"
+        }
+      ],
+      "modern_fallback": "minecraft:block/hopper",
+      "legacy_parent": "minecraft:block/hopper"
+    },
+    "LIME_DYE": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60005,
+          "model": "phoenixcraft:item/gui_filter"
+        },
+        {
+          "threshold": 60081,
+          "model": "phoenixcraft:item/gui_queue_resume"
+        },
+        {
+          "threshold": 60082,
+          "model": "phoenixcraft:item/gui_queue_repeat_on"
+        },
+        {
+          "threshold": 60110,
+          "model": "phoenixcraft:item/gui_research_track_on"
+        },
+        {
+          "threshold": 60154,
+          "model": "phoenixcraft:item/gui_order_claimed"
+        },
+        {
+          "threshold": 60160,
+          "model": "phoenixcraft:item/gui_research_cond_met"
+        }
+      ]
+    },
+    "RED_DYE": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60005,
+          "model": "phoenixcraft:item/gui_filter"
+        },
+        {
+          "threshold": 60161,
+          "model": "phoenixcraft:item/gui_research_cond_unmet"
+        }
+      ]
+    },
+    "PAPER": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60006,
+          "model": "phoenixcraft:item/gui_sort"
+        },
+        {
+          "threshold": 60012,
+          "model": "phoenixcraft:item/gui_tab_category"
+        },
+        {
+          "threshold": 60151,
+          "model": "phoenixcraft:item/gui_order_daily"
+        },
+        {
+          "threshold": 60153,
+          "model": "phoenixcraft:item/gui_order_ready"
+        },
+        {
+          "threshold": 60162,
+          "model": "phoenixcraft:item/gui_research_no_node"
+        },
+        {
+          "threshold": 60163,
+          "model": "phoenixcraft:item/gui_table_empty"
+        }
+      ]
+    },
+    "EXPERIENCE_BOTTLE": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60006,
+          "model": "phoenixcraft:item/gui_sort"
+        },
+        {
+          "threshold": 60021,
+          "model": "phoenixcraft:item/gui_spec"
+        },
+        {
+          "threshold": 60102,
+          "model": "phoenixcraft:item/gui_spec_artisan"
+        },
+        {
+          "threshold": 60165,
+          "model": "phoenixcraft:item/gui_batch_status"
+        }
+      ]
+    },
+    "GOLD_INGOT": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60006,
+          "model": "phoenixcraft:item/gui_sort"
+        },
+        {
+          "threshold": 60121,
+          "model": "phoenixcraft:item/gui_ach_bronze"
+        },
+        {
+          "threshold": 60122,
+          "model": "phoenixcraft:item/gui_ach_silver"
+        },
+        {
+          "threshold": 60123,
+          "model": "phoenixcraft:item/gui_ach_gold"
+        },
+        {
+          "threshold": 60124,
+          "model": "phoenixcraft:item/gui_ach_diamond"
+        },
+        {
+          "threshold": 60125,
+          "model": "phoenixcraft:item/gui_ach_unlocked"
+        }
+      ]
+    },
+    "DIAMOND": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60006,
+          "model": "phoenixcraft:item/gui_sort"
+        }
+      ]
+    },
+    "NETHER_STAR": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60060,
+          "model": "phoenixcraft:item/gui_favorite_on"
+        },
+        {
+          "threshold": 60061,
+          "model": "phoenixcraft:item/gui_favorite_off"
+        },
+        {
+          "threshold": 60062,
+          "model": "phoenixcraft:item/gui_favorites"
+        }
+      ]
+    },
+    "FISHING_ROD": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60010,
+          "model": "phoenixcraft:item/gui_tab_rod"
+        },
+        {
+          "threshold": 60100,
+          "model": "phoenixcraft:item/gui_spec_rodsmith"
+        }
+      ]
+    },
+    "STICK": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60011,
+          "model": "phoenixcraft:item/gui_tab_bait"
+        }
+      ]
+    },
+    "WRITABLE_BOOK": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60020,
+          "model": "phoenixcraft:item/gui_orders"
+        }
+      ]
+    },
+    "SPYGLASS": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60022,
+          "model": "phoenixcraft:item/gui_research"
+        }
+      ]
+    },
+    "BOOK": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60023,
+          "model": "phoenixcraft:item/gui_stats"
+        },
+        {
+          "threshold": 60090,
+          "model": "phoenixcraft:item/gui_table_picker"
+        },
+        {
+          "threshold": 60112,
+          "model": "phoenixcraft:item/gui_research_discovery"
+        },
+        {
+          "threshold": 60142,
+          "model": "phoenixcraft:item/gui_ingredients"
+        },
+        {
+          "threshold": 60164,
+          "model": "phoenixcraft:item/gui_batch_summary"
+        }
+      ]
+    },
+    "GOLDEN_APPLE": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60024,
+          "model": "phoenixcraft:item/gui_achievements"
+        },
+        {
+          "threshold": 60143,
+          "model": "phoenixcraft:item/gui_leaderboard"
+        }
+      ]
+    },
+    "WRITTEN_BOOK": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60025,
+          "model": "phoenixcraft:item/gui_recipes"
+        },
+        {
+          "threshold": 60140,
+          "model": "phoenixcraft:item/gui_recipe_locked"
+        }
+      ]
+    },
+    "CRAFTING_TABLE": {
+      "is_item_form": false,
+      "entries": [
+        {
+          "threshold": 60027,
+          "model": "phoenixcraft:item/gui_table"
+        },
+        {
+          "threshold": 60050,
+          "model": "phoenixcraft:item/gui_craft"
+        },
+        {
+          "threshold": 60130,
+          "model": "phoenixcraft:item/gui_info"
+        }
+      ],
+      "modern_fallback": "minecraft:block/crafting_table",
+      "legacy_parent": "minecraft:block/crafting_table"
+    },
+    "AMETHYST_SHARD": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60028,
+          "model": "phoenixcraft:item/gui_coop"
+        }
+      ]
+    },
+    "LIME_CONCRETE": {
+      "is_item_form": false,
+      "entries": [
+        {
+          "threshold": 60050,
+          "model": "phoenixcraft:item/gui_craft"
+        },
+        {
+          "threshold": 60166,
+          "model": "phoenixcraft:item/gui_batch_confirm"
+        }
+      ],
+      "modern_fallback": "minecraft:block/lime_concrete",
+      "legacy_parent": "minecraft:block/lime_concrete"
+    },
+    "GREEN_CONCRETE": {
+      "is_item_form": false,
+      "entries": [
+        {
+          "threshold": 60051,
+          "model": "phoenixcraft:item/gui_craft_close"
+        }
+      ],
+      "modern_fallback": "minecraft:block/green_concrete",
+      "legacy_parent": "minecraft:block/green_concrete"
+    },
+    "YELLOW_CONCRETE": {
+      "is_item_form": false,
+      "entries": [
+        {
+          "threshold": 60052,
+          "model": "phoenixcraft:item/gui_craft_max"
+        }
+      ],
+      "modern_fallback": "minecraft:block/yellow_concrete",
+      "legacy_parent": "minecraft:block/yellow_concrete"
+    },
+    "RED_CONCRETE": {
+      "is_item_form": false,
+      "entries": [
+        {
+          "threshold": 60053,
+          "model": "phoenixcraft:item/gui_craft_disabled"
+        }
+      ],
+      "modern_fallback": "minecraft:block/red_concrete",
+      "legacy_parent": "minecraft:block/red_concrete"
+    },
+    "CHEST": {
+      "is_item_form": false,
+      "entries": [
+        {
+          "threshold": 60054,
+          "model": "phoenixcraft:item/gui_batch_preview"
+        }
+      ],
+      "modern_fallback": "minecraft:block/chest",
+      "legacy_parent": "minecraft:block/chest"
+    },
+    "GRAY_DYE": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60080,
+          "model": "phoenixcraft:item/gui_queue_pause"
+        },
+        {
+          "threshold": 60083,
+          "model": "phoenixcraft:item/gui_queue_repeat_off"
+        },
+        {
+          "threshold": 60111,
+          "model": "phoenixcraft:item/gui_research_track_off"
+        },
+        {
+          "threshold": 60120,
+          "model": "phoenixcraft:item/gui_ach_locked"
+        }
+      ]
+    },
+    "BUCKET": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60092,
+          "model": "phoenixcraft:item/gui_table_clear"
+        }
+      ]
+    },
+    "TRIPWIRE_HOOK": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60101,
+          "model": "phoenixcraft:item/gui_spec_baitmaster"
+        }
+      ]
+    },
+    "KNOWLEDGE_BOOK": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60141,
+          "model": "phoenixcraft:item/gui_recipe_learned"
+        }
+      ]
+    },
+    "MAP": {
+      "is_item_form": true,
+      "entries": [
+        {
+          "threshold": 60152,
+          "model": "phoenixcraft:item/gui_order_weekly"
+        },
+        {
+          "threshold": 60153,
+          "model": "phoenixcraft:item/gui_order_ready"
+        }
+      ]
+    }
+  }
+}

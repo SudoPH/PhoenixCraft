@@ -47,9 +47,12 @@ public class BatchPreviewManager {
                                 com.phoenix.craft.gui.CraftingGUIManager guiManager) {
         this.plugin = plugin;
         this.fishApiSupplier = fishApiSupplier;
+        this.guiManager = guiManager;
         this.actionKey = guiManager.getActionKey();
         this.valueKey = guiManager.getValueKey();
     }
+
+    private final com.phoenix.craft.gui.CraftingGUIManager guiManager;
 
     /**
      * Open the batch preview GUI for a given recipe + count.
@@ -155,6 +158,7 @@ public class BatchPreviewManager {
             sm.lore(lore);
             sm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
             sm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            com.phoenix.craft.gui.GuiIconPack.apply(plugin, summary, sm, "batch_summary");
             summary.setItemMeta(sm);
         }
         inv.setItem(11, summary);
@@ -175,6 +179,7 @@ public class BatchPreviewManager {
             lm.lore(lore);
             lm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "none");
             lm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, "none");
+            com.phoenix.craft.gui.GuiIconPack.apply(plugin, lvl, lm, "batch_status");
             lvl.setItemMeta(lm);
         }
         inv.setItem(13, lvl);
@@ -190,6 +195,7 @@ public class BatchPreviewManager {
             cm.getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "batch_confirm");
             cm.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING,
                     recipeId + ":" + actualCount);
+            com.phoenix.craft.gui.GuiIconPack.apply(plugin, confirm, cm, "batch_confirm");
             confirm.setItemMeta(cm);
         }
         inv.setItem(15, confirm);
@@ -206,7 +212,7 @@ public class BatchPreviewManager {
         }
         inv.setItem(14, cancel);
 
-        player.openInventory(inv);
+        guiManager.openGui(player, inv);
     }
 
     private int countInMainInventory(Player player, ItemStack template) {
