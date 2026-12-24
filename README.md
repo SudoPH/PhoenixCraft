@@ -237,8 +237,8 @@ cd ../PhoenixFish-repo && python3 tools/resourcepack/build.py
 # → resourcepack/dist/PhoenixFish-ResourcePack-1.7.1.zip
 ```
 
-- Build output in PhoenixCraft: `resourcepack/fragment/` (`assets/phoenixcraft/**` + `dispatcher_entries.json`) and `resourcepack/preview/phoenixcraft_gui.png`.
-- `tools/resourcepack/build.py` merges the manifest into `assets/minecraft/items/*.json` (modern 1.21.4+/26.x) and `assets/minecraft/models/item/*.json` (legacy 1.21–1.21.3) inside the combined pack, next to PhoenixFish's own icons/symbols.
+- Build output in PhoenixCraft: `resourcepack/fragment/` (`assets/phoenixcraft/**` + `dispatcher_entries.json`), `resourcepack/preview/phoenixcraft_gui.png` and the ready-to-install combined pack **`resourcepack/dist/PhoenixCraft-1.3.0-ResourcePack.zip`** (attached to the GitHub release too).
+- `tools/resourcepack/build.py` merges the manifest into `assets/minecraft/items/*.json` (modern 1.21.4+/26.x) and `assets/minecraft/models/item/*.json` (legacy 1.21–1.21.3) inside the combined pack, next to PhoenixFish's own icons/symbols. After rebuilding, copy `../PhoenixFish-repo/resourcepack/dist/PhoenixFish-ResourcePack-1.7.1.zip` to `resourcepack/dist/PhoenixCraft-1.3.0-ResourcePack.zip`.
 - Configure with `resource-pack.gui-icons.enabled: true` (default) and `features.gui.icon-pack.enabled: true`; per-icon overrides live under `resource-pack.gui-icons.custom-model-data.<icon-key>` (must stay inside `60000–60999`).
 - Without the pack, vanilla clients simply ignore the unknown CMD values and render the configured materials — nothing breaks.
 - Tests: `GuiIconPackTest` checks the Java registry against the generated fragment manifest so the two can never drift.
